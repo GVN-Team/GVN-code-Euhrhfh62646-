@@ -2143,6 +2143,7 @@ window.__firebase_config = JSON.stringify({
                 applyLoginState(savedUser, savedAvatar, savedDiscordId);
                 verifyDiscordRoleOrKick();
             }
+            startRoleWatcher();
             setupKeyboardShortcuts();
             setupDoubleTapGestures();
             setupAutoFadeControls();
@@ -3663,6 +3664,7 @@ window.__firebase_config = JSON.stringify({
         async function sendHeartbeat() {
             if (!trackBase() || player.paused || player.ended || activeId == null) return;
             const r = await trackEvent('heartbeat', activeId);
+            if (r && r.status === 403 && r.json && r.json.error === 'no-role') { showRoleLostOverlay(); return; }
             if (r && r.status === 429 && r.json && r.json.error === 'too-many-streams') {
                 player.pause();
                 showToast('同じアカウントで同時に見られるのは' + (r.json.limit || '') + '台までです', 'system');
@@ -5061,12 +5063,23 @@ window.__firebase_config = JSON.stringify({
 
         const ROLE_CHECK_CACHE_MS = 5 * 60 * 1000; // 5分間は再チェックをスキップ
 
-        async function verifyDiscordRoleOrKick() {
+        let roleCheckBusy = false;
+        let roleCheckLastAt = 0;
+
+        // force=true のときは、5分のキャッシュを使わずに今すぐ確認する(使用中の定期確認・復帰時)
+        async function verifyDiscordRoleOrKick(force) {
             const token = getStoredData('session_token', null);
             if (!token) return true; // ID/PWログインなどDiscordセッションがない場合はチェック対象外
+            if (roleCheckBusy) return true;
 
-            const lastChecked = getStoredData('session_token_checked_at', 0);
-            if (Date.now() - lastChecked < ROLE_CHECK_CACHE_MS) return true; // 直近確認済みならAPIを叩かない
+            if (force) {
+                if (Date.now() - roleCheckLastAt < 15000) return true; // 連続呼び出しでDiscordを叩きすぎない
+            } else {
+                const lastChecked = getStoredData('session_token_checked_at', 0);
+                if (Date.now() - lastChecked < ROLE_CHECK_CACHE_MS) return true; // 直近確認済みならAPIを叩かない
+            }
+            roleCheckBusy = true;
+            roleCheckLastAt = Date.now();
 
             try {
                 const guildMemberRes = await fetchGuildMember(token);
@@ -5097,30 +5110,35 @@ window.__firebase_config = JSON.stringify({
             } catch (err) {
                 console.error('ロール確認エラー:', err);
                 return true; // ネットワークエラー時は誤ログアウトを避けるため通す
+            } finally {
+                roleCheckBusy = false;
             }
         }
 
+        // 使用中も、ロールが外れていないか見張る(見えている間30秒ごと+アプリに戻ったとき)
+        function startRoleWatcher() {
+            if (window._roleWatcherStarted) return;
+            window._roleWatcherStarted = true;
+            setInterval(() => {
+                if (document.visibilityState === 'hidden') return;
+                if (!getStoredData('session_token', null)) return;
+                verifyDiscordRoleOrKick(true);
+            }, 30000);
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible' && getStoredData('session_token', null)) verifyDiscordRoleOrKick(true);
+            });
+            window.addEventListener('pageshow', () => {
+                if (getStoredData('session_token', null)) verifyDiscordRoleOrKick(true);
+            });
+        }
+
         function showRoleLostOverlay() {
-            if (document.getElementById('roleLostOverlay')) return;
-
-            if (player) player.pause();
-
-            const overlay = document.createElement('div');
-            overlay.id = 'roleLostOverlay';
-            overlay.className = 'fixed inset-0 z-[999] bg-black/95 flex overflow-y-auto px-6 py-10';
-            overlay.innerHTML = `
-                <div class="max-w-xl m-auto text-center">
-                    <p class="font-bold text-xl mb-5" style="color:#ff0000;">ロールを持っていません</p>
-                    <p class="text-brandMuted text-sm leading-loose">このアカウントには、当サイトのコンテンツを閲覧するために必要なDiscordロールが現在付与されていないことが確認されました。ロールが外れてしまった場合や、購入や付与の手続きがまだ完了していない場合、あるいはDiscordサーバーから退出してしまっている場合など、いくつかの原因が考えられますが、いずれの場合であっても、このまま閲覧を続けることはできません。セキュリティ保護のため、このメッセージが表示されてから5秒後にあなたのアカウントは自動的にログアウトされ、この端末に保存されていたログイン情報やセッションもすべて削除されます。再びご利用いただくには、Discordサーバーで必要なロールを取得したうえで、もう一度ログインし直してください。それでは、またのご利用を心よりお待ちしております。</p>
-                </div>
-            `;
-            document.body.appendChild(overlay);
-
-            setTimeout(() => {
-                overlay.remove();
-                logout(true);
-                showRoleLostNotice();
-            }, 5000);
+            if (window._roleLostHandled) return;
+            window._roleLostHandled = true;
+            try { if (player) player.pause(); } catch (e) {}
+            logout(true);          // すぐログアウト(画面を切り替えて、保存したログイン情報も消す)
+            showRoleLostNotice();
+            setTimeout(() => { window._roleLostHandled = false; }, 4000);
         }
 
         function showRoleLostNotice() {
@@ -5130,10 +5148,11 @@ window.__firebase_config = JSON.stringify({
             wrap.innerHTML = `
                 <div id="roleLostNotice" class="border-2 border-red-500 rounded-xl px-6 py-4 bg-black/80 text-center">
                     <p class="text-red-400 font-bold text-base">ロールを持っていません</p>
+                    <p class="text-white/70 text-xs mt-2 leading-relaxed">ログアウトしました。<br>ロールを取得してから、もう一度ログインしてください。</p>
                 </div>
             `;
             document.body.appendChild(wrap);
-            setTimeout(() => wrap.remove(), 3100);
+            setTimeout(() => wrap.remove(), 4500);
         }
 
         function loadMedia(id) {
