@@ -3198,13 +3198,26 @@ window.__firebase_config = JSON.stringify({
             const base = trackBase();
             const cred = gateCredentials();
             if (!base || !cred) return null;
-            const res = await fetch(base + '/likes-token', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(Object.assign({ siteId: window.APP_UNIQUE_ID, accountKey: currentAccountKey() }, cred))
-            });
-            if (!res.ok) { const j = await res.json().catch(() => ({})); throw Object.assign(new Error(j.error || ('HTTP ' + res.status)), { status: res.status }); }
-            return await res.json();
+            // 認証サーバーが眠っていると、返事が遅い。25秒待って、だめならもう1回やり直す
+            for (let attempt = 0; attempt < 2; attempt++) {
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 25000);
+                try {
+                    const res = await fetch(base + '/likes-token', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(Object.assign({ siteId: window.APP_UNIQUE_ID, accountKey: currentAccountKey() }, cred)),
+                        signal: ctrl.signal
+                    });
+                    clearTimeout(timer);
+                    if (!res.ok) { const j = await res.json().catch(() => ({})); throw Object.assign(new Error(j.error || ('HTTP ' + res.status)), { status: res.status }); }
+                    return await res.json();
+                } catch (e) {
+                    clearTimeout(timer);
+                    if (e && e.status) throw e;   // サーバーが答えた失敗は、やり直さない
+                }
+            }
+            throw new Error('認証サーバーにつながりません(眠っているかもしれません。少し待って、もう一度お試しください)');
         }
 
         // 本人の券でFirebaseにログインする(アカウントが変わったら、ログインし直す)
@@ -3232,7 +3245,8 @@ window.__firebase_config = JSON.stringify({
                     }
                 } catch (e) {
                     pushAppLog('通信', 'ログイン券を取得できませんでした(' + ((e && e.message) || e) + ')');
-                    if (e && e.status && e.status !== 501 && e.status !== 404) throw e;
+                    // サーバー側の設定が済んでいない(501/404)ときだけ、匿名ログインに切り替える。通信の失敗などは、ごまかさずに失敗にして、次にやり直せるようにする
+                    if (!(e && (e.status === 501 || e.status === 404))) throw e;
                 }
                 if (!signed) {
                     // サーバー側の設定が済んでいない間だけ、従来の匿名ログインを使う
@@ -4008,14 +4022,17 @@ window.__firebase_config = JSON.stringify({
             if (input) { input.focus(); }
         }
 
+        let commentSendingAt = 0;
         async function postComment() {
-            if (!currentUser || commentSending) return;
+            if (commentSending && Date.now() - commentSendingAt < 45000) return;   // 送信中(45秒たっても終わらなければ、止まっているとみて、やり直せるようにする)
+            if (!currentUser) { setCommentStatus('ログインが必要です'); return; }
             const input = document.getElementById('commentInput');
             const btn = document.getElementById('commentSendBtn');
             const text = input.value.trim();
             if (!text) return;
             if (Date.now() - lastCommentAt < 5000) { setCommentStatus('連続投稿はできません。少し待ってください'); return; }
             commentSending = true;
+            commentSendingAt = Date.now();
             btn.disabled = true;
             setCommentStatus('送信中...');
             const videoId = activeId;
@@ -4031,7 +4048,11 @@ window.__firebase_config = JSON.stringify({
                 } };
                 if (replyTarget && replyTarget.id) body.fields.parentId = { stringValue: String(replyTarget.id).slice(0, 64) };
                 const res = await savesFetch(LIKES_DOCS + '/comments', { method: 'POST', headers: headers, body: JSON.stringify(body) });
-                if (!res.ok) throw new Error('HTTP ' + res.status);
+                if (!res.ok) {
+                    let detail = '';
+                    try { const j = await res.json(); detail = (j && j.error && (j.error.message || j.error.status)) || ''; } catch (x) {}
+                    throw new Error('HTTP ' + res.status + (detail ? ' ' + String(detail).slice(0, 80) : ''));
+                }
                 const created = plainDoc(await res.json());
                 input.value = '';
                 if (replyTarget && replyTarget.id) expandedReplies.add(replyTarget.rootId || replyTarget.id);
@@ -4041,7 +4062,11 @@ window.__firebase_config = JSON.stringify({
                 if (socialVideoId === videoId) { socialComments.unshift(created); renderSocial(); }
                 setCommentStatus('');
             } catch (e) {
-                setCommentStatus('投稿に失敗しました (' + (e && e.message ? e.message : '通信エラー') + ')');
+                const m = e && e.message ? e.message : '通信エラー';
+                let hint = '';
+                if (e && e.name === 'AbortError') hint = ' 時間がかかりすぎました。もう一度お試しください';
+                else if (/HTTP 40[13]|PERMISSION/i.test(m)) hint = ' ログインの確認ができていません。いったんログアウトして、もう一度ログインしてください';
+                setCommentStatus('投稿に失敗しました (' + (e && e.name === 'AbortError' ? '応答なし' : m) + ')' + hint);
             } finally {
                 commentSending = false;
                 btn.disabled = false;
@@ -6848,7 +6873,7 @@ window.__firebase_config = JSON.stringify({
         const d = document.createElement('p');
         d.className = 'text-xs text-brandMuted';
         d.style.cssText = 'margin:10px 0 18px;line-height:1.7;white-space:pre-wrap;';
-        d.textContent = '新しい動画が追加されたときに、お知らせします。あとから、設定の「通知設定」でも変えられます。';
+        d.textContent = '新しい動画が追加されたときに、お知らせします。「許可しない」を選ぶと、7日後にもう一度お聞きします。あとから、設定の「通知設定」でも変えられます。';
         const ok = document.createElement('button');
         ok.type = 'button';
         ok.className = 'bg-brandAccent text-black font-black rounded-xl';
@@ -6858,7 +6883,7 @@ window.__firebase_config = JSON.stringify({
         laterBtn.type = 'button';
         laterBtn.className = 'text-brandMuted font-bold';
         laterBtn.style.cssText = 'display:block;width:100%;padding:10px;font-size:12px;';
-        laterBtn.textContent = 'あとで';
+        laterBtn.textContent = '許可しない';
         ok.addEventListener('click', async () => {
             ok.disabled = true;
             let p = 'default';
@@ -6884,14 +6909,27 @@ window.__firebase_config = JSON.stringify({
         document.body.appendChild(wrap);
     }
 
-    const boot = () => setTimeout(async () => {
-        maybePrompt();                       // 許可の確認はすぐ出す(sw.js の準備を待たない。失敗したときの理由は、画面に出る)
+    const boot = () => {
+        maybePrompt();                       // 開いた瞬間に、許可の確認を出す(sw.js の準備を待たない。失敗したときの理由は、画面に出る)
         getReg().catch(() => {}).then(tick);
         setInterval(tick, 10000);
         document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(); });
-    }, 1500);
-    if (document.readyState === 'complete') boot(); else window.addEventListener('load', boot);
+    };
+    if (document.readyState !== 'loading') boot(); else document.addEventListener('DOMContentLoaded', boot);
 })();
+// ---- ホーム画面アイコンの先読み ----
+// 「ホーム画面に追加」するときに、アイコンの読み込みが遅いのは、認証サーバーが眠っているため。
+// ページを開いたときに、先にアイコンを取りに行って、サーバーを起こしておく(端末にも覚えさせる)。
+(function warmAppIcon() {
+    if (navigator.standalone === true) return;   // すでにホーム画面から開いているときは、要らない
+    setTimeout(() => {
+        try {
+            const b = typeof trackBase === 'function' ? trackBase() : '';
+            if (b) fetch(b + '/app-icon/apple-touch-icon.png', { mode: 'no-cors', cache: 'force-cache' }).catch(() => {});
+        } catch (e) {}
+    }, 2500);
+})();
+
 if (document.readyState === 'complete') {
     initApp();
 } else {
