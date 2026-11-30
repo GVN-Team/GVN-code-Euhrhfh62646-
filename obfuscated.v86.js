@@ -595,6 +595,20 @@ const APP_LAYOUT_HTML = String.raw`
 
             <div id="notifItemsContainer" class="overflow-y-auto flex-grow my-3 space-y-3 scrollbar-thin max-h-[50vh] pr-1">
                 
+                <div id="pushToggleItem" class="notif-item flex items-center justify-between gap-3 p-3 bg-brandBg rounded-xl border border-brandBorder" data-title="新着動画のお知らせ" data-desc="新しい動画が追加されたときに、アプリへ通知します">
+                    <div>
+                        <p class="text-xs font-bold text-brandText">新着動画のお知らせ</p>
+                        <p id="pushToggleDesc" class="text-[10px] text-brandMuted">新しい動画が追加されたときに、お知らせします</p>
+                    </div>
+                    <label class="flex items-center cursor-pointer flex-none">
+                        <div class="relative">
+                            <input type="checkbox" id="notif-push" class="sr-only toggle-checkbox" onchange="togglePushNotifications(this.checked)">
+                            <div class="block bg-brandSurface border border-brandBorder w-10 h-6 rounded-full transition toggle-label"></div>
+                            <div class="dot absolute left-1 top-1 bg-white w-4 h-4 rounded-full transition-transform duration-200"></div>
+                        </div>
+                    </label>
+                </div>
+
                 <div class="notif-item flex items-center justify-between p-3 bg-brandBg rounded-xl border border-brandBorder" data-title="再生速度の変更" data-desc="速度を変更した際の通知">
                     <div>
                         <p class="text-xs font-bold text-brandText">再生速度の変更</p>
@@ -1126,6 +1140,7 @@ window.__firebase_config = JSON.stringify({
                 const checkbox = document.getElementById(`notif-${cat}`);
                 if (checkbox) checkbox.checked = !!notificationSettings[cat];
             });
+            if (window.refreshPushToggle) window.refreshPushToggle();
             clearNotifSearch();
             lockBodyScroll();
             document.getElementById('notificationSettingsModal').classList.remove('hidden');
@@ -6638,6 +6653,182 @@ window.__firebase_config = JSON.stringify({
         }
 
 // すべての変数・関数の定義が終わってから初期化する(config.jsが後から読み込むため、load済みの場合は即実行)
+// ---- コピー防止: 画面の文字・画像を選べないようにして、コピー・切り取り・長押しメニュー・ドラッグ保存を止める ----
+// 入力欄(ログイン・コメント)だけは、書いたり直したりできるように、そのままにする。スクリーンショットまでは止められません。
+(function installCopyGuard() {
+    if (window.__copyGuardInstalled) return;
+    window.__copyGuardInstalled = true;
+    const st = document.createElement('style');
+    st.textContent = '*:not(input):not(textarea){-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important}' +
+        'input,textarea{-webkit-user-select:text!important;user-select:text!important}img,video{-webkit-user-drag:none}';
+    document.head.appendChild(st);
+    const editable = (t) => {
+        const n = t && t.nodeType === 3 ? t.parentElement : t;
+        return !!(n && n.closest && n.closest('input, textarea, [contenteditable="true"]'));
+    };
+    ['copy', 'cut', 'contextmenu', 'selectstart'].forEach((type) => {
+        document.addEventListener(type, (e) => { if (!editable(e.target)) e.preventDefault(); }, true);
+    });
+    document.addEventListener('dragstart', (e) => {
+        const n = e.target && e.target.nodeType === 3 ? e.target.parentElement : e.target;
+        if (n && /^(IMG|VIDEO|A)$/.test(n.tagName)) e.preventDefault();
+    }, true);
+})();
+
+// ---- プッシュ通知(ホーム画面に追加したアプリで、新しい動画のお知らせを受け取る) ----
+// ・ホーム画面から開いた最初に「通知を許可しますか?」と聞く(許可の確認は、ボタンを押した時にしか出せない決まり)
+// ・登録は、ログインしている間だけ。ログアウトすると登録を取り消す
+// ・設定の「通知設定」→「新着動画のお知らせ」で、いつでもオン・オフできる
+(function pushSetup() {
+    const KEY_OFF = 'gvn_push_off', KEY_LATER = 'gvn_push_later';
+    const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    const standalone = () => navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    const base = () => (typeof trackBase === 'function' ? trackBase() : '');
+    const ls = {
+        get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+        set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+        del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+    };
+    const urlB64 = (s) => { const p = '='.repeat((4 - s.length % 4) % 4); const raw = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(raw, (c) => c.charCodeAt(0)); };
+    const post = (path, body) => fetch(base() + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true });
+    let reg = null, synced = '', syncedAt = 0, failAt = 0, busy = false;
+
+    async function getReg() {
+        if (reg) return reg;
+        try { await navigator.serviceWorker.register('sw.js'); reg = await navigator.serviceWorker.ready; return reg; } catch (e) { return null; }
+    }
+    async function ensureSubscription() {
+        const r = await getReg();
+        if (!r) return null;
+        let sub = await r.pushManager.getSubscription();
+        if (sub) return sub;
+        const b = base();
+        if (!b) return null;
+        const k = await (await fetch(b + '/push/key')).json();
+        if (!k || !k.publicKey) return null;
+        return await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64(k.publicKey) });
+    }
+    async function dropSubscription() {
+        synced = '';
+        try {
+            const r = await getReg();
+            const sub = r && await r.pushManager.getSubscription();
+            if (!sub) return;
+            try { await post('/push/unsubscribe', { endpoint: sub.endpoint }); } catch (e) {}
+            await sub.unsubscribe();
+        } catch (e) {}
+    }
+
+    // 10秒ごとに、登録の状態を確かめる(ログインしたら登録・ログアウトしたら取り消し)
+    async function tick() {
+        if (busy || Notification.permission !== 'granted' || ls.get(KEY_OFF) === '1') return;
+        busy = true;
+        try {
+            const b = base();
+            if (!b) return;
+            const r = await getReg();
+            if (!r) return;
+            const cred = typeof gateCredentials === 'function' ? gateCredentials() : null;
+            const cur = await r.pushManager.getSubscription();
+            if (!cred) {
+                if (synced && cur) { try { await post('/push/unsubscribe', { endpoint: cur.endpoint }); } catch (e) {} }
+                synced = '';
+                return;
+            }
+            if (Date.now() - failAt < 300000) return;
+            const sub = cur || await ensureSubscription();
+            if (!sub) return;
+            const key = sub.endpoint + '|' + (cred.token ? 'p' : 'd');
+            if (synced === key && Date.now() - syncedAt < 6 * 3600 * 1000) return;
+            const res = await post('/push/subscribe', Object.assign({ siteId: window.APP_UNIQUE_ID, endpoint: sub.endpoint }, cred));
+            if (res.ok) { synced = key; syncedAt = Date.now(); } else failAt = Date.now();
+        } catch (e) { failAt = Date.now(); } finally { busy = false; }
+    }
+
+    // 設定の「新着動画のお知らせ」スイッチ
+    function refreshToggle() {
+        const cb = document.getElementById('notif-push');
+        const desc = document.getElementById('pushToggleDesc');
+        if (!cb || !desc) return;
+        if (!supported) { cb.checked = false; cb.disabled = true; desc.textContent = 'この端末は、通知に対応していません'; return; }
+        if (!standalone()) { cb.checked = false; cb.disabled = true; desc.textContent = 'ホーム画面に追加して、アプリから開くと使えます'; return; }
+        cb.disabled = false;
+        if (Notification.permission === 'denied') { cb.checked = false; desc.textContent = '通知が許可されていません。iPhoneの「設定」アプリ → このアプリ → 通知 で許可してください'; return; }
+        cb.checked = Notification.permission === 'granted' && ls.get(KEY_OFF) !== '1';
+        desc.textContent = '新しい動画が追加されたときに、お知らせします';
+    }
+    async function onToggle(on) {
+        const cb = document.getElementById('notif-push');
+        const desc = document.getElementById('pushToggleDesc');
+        try {
+            if (!on) { ls.set(KEY_OFF, '1'); await dropSubscription(); refreshToggle(); return; }
+            ls.del(KEY_OFF);
+            let p = Notification.permission;
+            if (p === 'default') p = await Notification.requestPermission();   // ボタンを押した直後に呼ぶ(決まり)
+            if (p !== 'granted') { refreshToggle(); return; }
+            const sub = await ensureSubscription();
+            if (!sub) { if (cb) cb.checked = false; if (desc) desc.textContent = '通知の準備に失敗しました。時間をおいて、もう一度お試しください'; return; }
+            synced = '';
+            tick();
+            refreshToggle();
+        } catch (e) { refreshToggle(); }
+    }
+    window.refreshPushToggle = refreshToggle;
+    window.togglePushNotifications = onToggle;
+
+    if (!supported || !standalone()) return;
+
+    // 最初に開いたとき: 通知を許可するか聞く
+    function maybePrompt() {
+        if (Notification.permission !== 'default' || ls.get(KEY_OFF) === '1') return;
+        const later = Number(ls.get(KEY_LATER) || 0);
+        if (later && Date.now() - later < 7 * 86400000) return;
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.8);';
+        const card = document.createElement('div');
+        card.className = 'bg-brandSurface border border-brandBorder rounded-2xl text-center';
+        card.style.cssText = 'width:100%;max-width:340px;padding:24px;';
+        const t = document.createElement('p');
+        t.className = 'text-base font-black text-brandText';
+        t.textContent = '通知をオンにしますか?';
+        const d = document.createElement('p');
+        d.className = 'text-xs text-brandMuted';
+        d.style.cssText = 'margin:10px 0 18px;line-height:1.7;';
+        d.textContent = '新しい動画が追加されたときに、お知らせします。あとから、設定の「通知設定」でも変えられます。';
+        const ok = document.createElement('button');
+        ok.type = 'button';
+        ok.className = 'bg-brandAccent text-black font-black rounded-xl';
+        ok.style.cssText = 'display:block;width:100%;padding:12px;font-size:14px;margin-bottom:8px;';
+        ok.textContent = '通知を許可する';
+        const laterBtn = document.createElement('button');
+        laterBtn.type = 'button';
+        laterBtn.className = 'text-brandMuted font-bold';
+        laterBtn.style.cssText = 'display:block;width:100%;padding:10px;font-size:12px;';
+        laterBtn.textContent = 'あとで';
+        ok.addEventListener('click', async () => {
+            ok.disabled = true;
+            let p = 'default';
+            try { p = await Notification.requestPermission(); } catch (e) {}   // ボタンを押した直後に呼ぶ(決まり)
+            wrap.remove();
+            if (p === 'granted') { ls.del(KEY_OFF); try { await ensureSubscription(); } catch (e) {} tick(); }
+            else if (p === 'default') ls.set(KEY_LATER, String(Date.now()));
+        });
+        laterBtn.addEventListener('click', () => { ls.set(KEY_LATER, String(Date.now())); wrap.remove(); });
+        card.append(t, d, ok, laterBtn);
+        wrap.appendChild(card);
+        document.body.appendChild(wrap);
+    }
+
+    const boot = () => setTimeout(async () => {
+        const r = await getReg();
+        if (r) maybePrompt();
+        tick();
+        setInterval(tick, 10000);
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(); });
+    }, 1500);
+    if (document.readyState === 'complete') boot(); else window.addEventListener('load', boot);
+})();
+
 if (document.readyState === 'complete') {
     initApp();
 } else {
