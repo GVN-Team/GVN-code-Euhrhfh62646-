@@ -3321,12 +3321,23 @@ window.__firebase_config = JSON.stringify({
                 return;
             }
             const ids = new Set(socialComments.map(c => c._id));
+            const byId = new Map(socialComments.map(c => [c._id, c]));
+            // 返信は「返信した相手のコメント」を指す。たどって一番上のコメントを探し、その下にまとめる
+            const rootIdOf = (c) => {
+                let cur = c;
+                for (let i = 0; i < 30; i++) {
+                    if (!cur.parentId || !byId.has(cur.parentId)) return cur._id;
+                    cur = byId.get(cur.parentId);
+                }
+                return cur._id;
+            };
             const repliesOf = new Map();
             const tops = [];
             socialComments.forEach(c => {
-                if (c.parentId && ids.has(c.parentId)) {
-                    if (!repliesOf.has(c.parentId)) repliesOf.set(c.parentId, []);
-                    repliesOf.get(c.parentId).push(c);
+                const rid = rootIdOf(c);
+                if (rid !== c._id) {
+                    if (!repliesOf.has(rid)) repliesOf.set(rid, []);
+                    repliesOf.get(rid).push(c);
                 } else tops.push(c);
             });
             const pinnedId = String((statsMap[String(socialVideoId)] || {}).pinned || '');
@@ -3338,6 +3349,17 @@ window.__firebase_config = JSON.stringify({
                 const who = document.createElement('span');
                 who.className = 'text-[11px] font-black text-brandText truncate';
                 who.textContent = (c._id === pinnedId ? '📌 ' : '') + (c.name || '名無し');
+                const target = c.parentId ? byId.get(c.parentId) : null;
+                if (target && target._id !== rootIdOf(c)) {
+                    const arrow = document.createElement('span');
+                    arrow.className = 'text-brandMuted font-normal mx-1';
+                    arrow.textContent = '▶︎';
+                    const to = document.createElement('span');
+                    to.className = 'text-brandAccent';
+                    to.textContent = target.name || '名無し';
+                    who.appendChild(arrow);
+                    who.appendChild(to);
+                }
                 const right = document.createElement('span');
                 right.className = 'flex items-center gap-2 flex-shrink-0';
                 const when = document.createElement('span');
@@ -3956,7 +3978,15 @@ window.__firebase_config = JSON.stringify({
         }
 
         function startReply(c) {
-            replyTarget = { id: c.parentId || c._id, name: c.name };
+            // id: 返信した相手のコメント(保存する) / rootId: 一番上のコメント(返信の一覧を開く用)
+            const byIdNow = new Map(socialComments.map(x => [x._id, x]));
+            let rootId = c._id;
+            for (let i = 0; i < 30; i++) {
+                const cur = byIdNow.get(rootId);
+                if (!cur || !cur.parentId || !byIdNow.has(cur.parentId)) break;
+                rootId = cur.parentId;
+            }
+            replyTarget = { id: c._id, rootId: rootId, name: c.name };
             updateReplyBanner();
             const input = document.getElementById('commentInput');
             if (input) { input.focus(); }
@@ -3988,7 +4018,7 @@ window.__firebase_config = JSON.stringify({
                 if (!res.ok) throw new Error('HTTP ' + res.status);
                 const created = plainDoc(await res.json());
                 input.value = '';
-                if (replyTarget && replyTarget.id) expandedReplies.add(replyTarget.id);
+                if (replyTarget && replyTarget.id) expandedReplies.add(replyTarget.rootId || replyTarget.id);
                 replyTarget = null;
                 updateReplyBanner();
                 lastCommentAt = Date.now();
