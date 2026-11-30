@@ -599,6 +599,7 @@ const APP_LAYOUT_HTML = String.raw`
                     <div>
                         <p class="text-xs font-bold text-brandText">新着動画のお知らせ</p>
                         <p id="pushToggleDesc" class="text-[10px] text-brandMuted">新しい動画が追加されたときに、お知らせします</p>
+                        <p id="pushToggleDiag" class="hidden text-[10px] text-brandMuted whitespace-pre-wrap" style="margin-top:6px;line-height:1.6;"></p>
                     </div>
                     <label class="flex items-center cursor-pointer flex-none">
                         <div class="relative">
@@ -6679,6 +6680,7 @@ window.__firebase_config = JSON.stringify({
 // ・ホーム画面から開いた最初に「通知を許可しますか?」と聞く(許可の確認は、ボタンを押した時にしか出せない決まり)
 // ・登録は、ログインしている間だけ。ログアウトすると登録を取り消す
 // ・設定の「通知設定」→「新着動画のお知らせ」で、いつでもオン・オフできる
+// ・うまくいかないときは、どこで止まったかを、画面に出す(開発者コンソールが見られなくても分かるように)
 (function pushSetup() {
     const KEY_OFF = 'gvn_push_off', KEY_LATER = 'gvn_push_later';
     const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -6691,32 +6693,70 @@ window.__firebase_config = JSON.stringify({
     };
     const urlB64 = (s) => { const p = '='.repeat((4 - s.length % 4) % 4); const raw = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(raw, (c) => c.charCodeAt(0)); };
     const post = (path, body) => fetch(base() + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true });
+    const short = (e) => String((e && ((e.name ? e.name + ': ' : '') + (e.message || ''))) || e || '').slice(0, 140);
+    const withTimeout = (p, ms, msg) => new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error(msg)), ms);
+        Promise.resolve(p).then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+    });
     let reg = null, synced = '', syncedAt = 0, failAt = 0, busy = false;
 
+    // sw.js の登録。認証サーバーが眠っていると時間がかかるので、待つ時間に上限を付ける
     async function getReg() {
         if (reg) return reg;
-        try { await navigator.serviceWorker.register('sw.js'); reg = await navigator.serviceWorker.ready; return reg; } catch (e) { return null; }
+        await withTimeout(navigator.serviceWorker.register('sw.js'), 25000, 'sw.js の登録が終わりません');
+        reg = await withTimeout(navigator.serviceWorker.ready, 25000, 'sw.js が起動しません(認証サーバーの /sw-core.js を読み込めていないかもしれません)');
+        return reg;
     }
     async function ensureSubscription() {
         const r = await getReg();
-        if (!r) return null;
         let sub = await r.pushManager.getSubscription();
         if (sub) return sub;
         const b = base();
-        if (!b) return null;
-        const k = await (await fetch(b + '/push/key')).json();
-        if (!k || !k.publicKey) return null;
-        return await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64(k.publicKey) });
+        if (!b) throw new Error('認証サーバーのURLが分かりません');
+        const kr = await withTimeout(fetch(b + '/push/key'), 25000, '認証サーバーが応答しません');
+        if (!kr.ok) throw new Error('通知の鍵を取得できません(HTTP ' + kr.status + ')');
+        const k = await kr.json();
+        if (!k || !k.publicKey) throw new Error('通知の鍵が空です');
+        return await withTimeout(r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64(k.publicKey) }), 25000, '端末の登録が終わりません');
     }
     async function dropSubscription() {
         synced = '';
         try {
             const r = await getReg();
-            const sub = r && await r.pushManager.getSubscription();
+            const sub = await r.pushManager.getSubscription();
             if (!sub) return;
             try { await post('/push/unsubscribe', { endpoint: sub.endpoint }); } catch (e) {}
             await sub.unsubscribe();
         } catch (e) {}
+    }
+
+    // どこで止まっているかを調べる(sw.js・認証サーバー・通知の鍵)。log(1行)で経過を出す
+    async function probe(log) {
+        const b = base();
+        const one = async (label, url, hint) => {
+            try {
+                const r = await withTimeout(fetch(url, { cache: 'no-store' }), 20000, '応答がありません(認証サーバーが眠っているかもしれません)');
+                return label + ': ' + (r.ok ? 'OK' : 'エラー(HTTP ' + r.status + ')' + (hint || ''));
+            } catch (e) { return label + ': つながりません(' + short(e) + ')'; }
+        };
+        const res = await Promise.all([
+            one('このサイトの sw.js', 'sw.js', ' ← 各ページのフォルダに sw.js を置いてください'),
+            b ? one('認証サーバーの /sw-core.js', b + '/sw-core.js', ' ← 認証サーバーを更新してください') : Promise.resolve('認証サーバー: URLが分かりません'),
+            b ? one('認証サーバーの通知の鍵', b + '/push/key', ' ← 認証サーバーを更新してください') : Promise.resolve('')
+        ]);
+        res.filter(Boolean).forEach(log);
+    }
+
+    // 許可がおりたあと、登録までを進める。成功したら true
+    async function enable(log) {
+        await probe(log);
+        try {
+            const sub = await ensureSubscription();
+            if (!sub) throw new Error('登録できませんでした');
+            log('この端末の登録: OK');
+            synced = '';
+            return true;
+        } catch (e) { log('この端末の登録: 失敗(' + short(e) + ')'); return false; }
     }
 
     // 10秒ごとに、登録の状態を確かめる(ログインしたら登録・ログアウトしたら取り消し)
@@ -6727,7 +6767,6 @@ window.__firebase_config = JSON.stringify({
             const b = base();
             if (!b) return;
             const r = await getReg();
-            if (!r) return;
             const cred = typeof gateCredentials === 'function' ? gateCredentials() : null;
             const cur = await r.pushManager.getSubscription();
             if (!cred) {
@@ -6746,11 +6785,18 @@ window.__firebase_config = JSON.stringify({
     }
 
     // 設定の「新着動画のお知らせ」スイッチ
-    function refreshToggle() {
+    function diagTo(lines) {
+        const d = document.getElementById('pushToggleDiag');
+        if (!d) return;
+        d.textContent = lines.join('\n');
+        d.classList.toggle('hidden', !lines.length);
+    }
+    function refreshToggle(keepDiag) {
         const cb = document.getElementById('notif-push');
         const desc = document.getElementById('pushToggleDesc');
         if (!cb || !desc) return;
-        if (!supported) { cb.checked = false; cb.disabled = true; desc.textContent = 'この端末は、通知に対応していません'; return; }
+        if (!keepDiag) diagTo([]);
+        if (!supported) { cb.checked = false; cb.disabled = true; desc.textContent = 'この端末は、通知に対応していません(iPhoneは iOS 16.4 以降が必要です)'; return; }
         if (!standalone()) { cb.checked = false; cb.disabled = true; desc.textContent = 'ホーム画面に追加して、アプリから開くと使えます'; return; }
         cb.disabled = false;
         if (Notification.permission === 'denied') { cb.checked = false; desc.textContent = '通知が許可されていません。iPhoneの「設定」アプリ → このアプリ → 通知 で許可してください'; return; }
@@ -6760,20 +6806,28 @@ window.__firebase_config = JSON.stringify({
     async function onToggle(on) {
         const cb = document.getElementById('notif-push');
         const desc = document.getElementById('pushToggleDesc');
+        const lines = [];
+        const log = (m) => { lines.push(m); diagTo(lines); };
         try {
             if (!on) { ls.set(KEY_OFF, '1'); await dropSubscription(); refreshToggle(); return; }
             ls.del(KEY_OFF);
             let p = Notification.permission;
             if (p === 'default') p = await Notification.requestPermission();   // ボタンを押した直後に呼ぶ(決まり)
-            if (p !== 'granted') { refreshToggle(); return; }
-            const sub = await ensureSubscription();
-            if (!sub) { if (cb) cb.checked = false; if (desc) desc.textContent = '通知の準備に失敗しました。時間をおいて、もう一度お試しください'; return; }
-            synced = '';
+            if (desc) desc.textContent = '準備しています…(最初は少し時間がかかります)';
+            log('通知の許可: ' + (p === 'granted' ? 'OK' : p === 'denied' ? '許可されませんでした' : 'まだ選ばれていません'));
+            if (p !== 'granted') { refreshToggle(true); return; }
+            const done = await enable(log);
+            if (!done) { if (cb) cb.checked = false; if (desc) desc.textContent = '通知をオンにできませんでした。下の経過を、教えてください'; return; }
             tick();
-            refreshToggle();
-        } catch (e) { refreshToggle(); }
+            refreshToggle(true);
+            setTimeout(() => diagTo([]), 6000);
+        } catch (e) {
+            log('エラー: ' + short(e));
+            if (cb) cb.checked = false;
+            if (desc) desc.textContent = '通知をオンにできませんでした。下の経過を、教えてください';
+        }
     }
-    window.refreshPushToggle = refreshToggle;
+    window.refreshPushToggle = () => refreshToggle(false);
     window.togglePushNotifications = onToggle;
 
     if (!supported || !standalone()) return;
@@ -6781,8 +6835,8 @@ window.__firebase_config = JSON.stringify({
     // 最初に開いたとき: 通知を許可するか聞く
     function maybePrompt() {
         if (Notification.permission !== 'default' || ls.get(KEY_OFF) === '1') return;
-        const later = Number(ls.get(KEY_LATER) || 0);
-        if (later && Date.now() - later < 7 * 86400000) return;
+        const lastLater = Number(ls.get(KEY_LATER) || 0);
+        if (lastLater && Date.now() - lastLater < 7 * 86400000) return;
         const wrap = document.createElement('div');
         wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(0,0,0,.8);';
         const card = document.createElement('div');
@@ -6793,7 +6847,7 @@ window.__firebase_config = JSON.stringify({
         t.textContent = '通知をオンにしますか?';
         const d = document.createElement('p');
         d.className = 'text-xs text-brandMuted';
-        d.style.cssText = 'margin:10px 0 18px;line-height:1.7;';
+        d.style.cssText = 'margin:10px 0 18px;line-height:1.7;white-space:pre-wrap;';
         d.textContent = '新しい動画が追加されたときに、お知らせします。あとから、設定の「通知設定」でも変えられます。';
         const ok = document.createElement('button');
         ok.type = 'button';
@@ -6809,9 +6863,20 @@ window.__firebase_config = JSON.stringify({
             ok.disabled = true;
             let p = 'default';
             try { p = await Notification.requestPermission(); } catch (e) {}   // ボタンを押した直後に呼ぶ(決まり)
+            if (p === 'granted') {
+                ls.del(KEY_OFF);
+                t.textContent = '準備しています…';
+                d.textContent = '最初は少し時間がかかります。';
+                const lines = [];
+                const okAll = await enable((m) => { lines.push(m); d.textContent = lines.join('\n'); });
+                if (okAll) { wrap.remove(); tick(); return; }
+                t.textContent = '通知をオンにできませんでした';
+                ok.style.display = 'none';
+                laterBtn.textContent = '閉じる';
+                return;
+            }
+            if (p === 'default') ls.set(KEY_LATER, String(Date.now()));
             wrap.remove();
-            if (p === 'granted') { ls.del(KEY_OFF); try { await ensureSubscription(); } catch (e) {} tick(); }
-            else if (p === 'default') ls.set(KEY_LATER, String(Date.now()));
         });
         laterBtn.addEventListener('click', () => { ls.set(KEY_LATER, String(Date.now())); wrap.remove(); });
         card.append(t, d, ok, laterBtn);
@@ -6820,15 +6885,13 @@ window.__firebase_config = JSON.stringify({
     }
 
     const boot = () => setTimeout(async () => {
-        const r = await getReg();
-        if (r) maybePrompt();
-        tick();
+        maybePrompt();                       // 許可の確認はすぐ出す(sw.js の準備を待たない。失敗したときの理由は、画面に出る)
+        getReg().catch(() => {}).then(tick);
         setInterval(tick, 10000);
         document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tick(); });
     }, 1500);
     if (document.readyState === 'complete') boot(); else window.addEventListener('load', boot);
 })();
-
 if (document.readyState === 'complete') {
     initApp();
 } else {
