@@ -3193,6 +3193,7 @@ window.__firebase_config = JSON.stringify({
 
         let likesAuthFor = '';
         let likesName = '';
+        let likesAnonReason = '';   // 匿名ログインに切り替えた理由(画面に出す用)
 
         async function fetchLikesToken() {
             const base = trackBase();
@@ -3241,12 +3242,14 @@ window.__firebase_config = JSON.stringify({
                     if (t && t.token) {
                         await authMod.signInWithCustomToken(auth, t.token);
                         likesName = t.name || '';
+                        likesAnonReason = '';
                         signed = true;
                     }
                 } catch (e) {
                     pushAppLog('通信', 'ログイン券を取得できませんでした(' + ((e && e.message) || e) + ')');
                     // サーバー側の設定が済んでいない(501/404)ときだけ、匿名ログインに切り替える。通信の失敗などは、ごまかさずに失敗にして、次にやり直せるようにする
                     if (!(e && (e.status === 501 || e.status === 404))) throw e;
+                    likesAnonReason = e.status === 501 ? '認証サーバーに LIKES_SERVICE_ACCOUNT が設定されていません' : '認証サーバーが古く、/likes-token がありません(再デプロイしてください)';
                 }
                 if (!signed) {
                     // サーバー側の設定が済んでいない間だけ、従来の匿名ログインを使う
@@ -3290,7 +3293,7 @@ window.__firebase_config = JSON.stringify({
             if (/HTTP 40[13]/.test(m)) {
                 const st = await likesAuthSummary();
                 try { pushAppLog('通信', label + '失敗: ' + m + ' / 券の状態: ' + st); } catch (x) {}
-                if (st.indexOf('匿名') === 0) msg += ' ログイン券が使えていません(認証サーバーの設定が未完了の可能性があります)';
+                if (st.indexOf('匿名') === 0) msg += ' ログイン券を発行できません: ' + (likesAnonReason || '認証サーバーの設定が未完了の可能性があります');
                 else if (st.indexOf('一致しません') >= 0) msg += ' ログイン情報がずれています。ログアウトして、もう一度ログインしてください';
                 else if (st.indexOf('ak=なし') >= 0) msg += ' ログイン券に必要な情報がありません(認証サーバーの更新が必要かもしれません)';
                 else msg += ' 券は正しいので、Firestoreのルールが最新か確認してください';
