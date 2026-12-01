@@ -308,7 +308,7 @@ const APP_LAYOUT_HTML = String.raw`
 
         <footer id="mainFooter" class="bg-brandHeader border-t border-brandBorder py-6 mt-8 transition-all duration-500">
             <div class="max-w-7xl mx-auto px-4 text-center space-y-1">
-                <p class="text-xs text-brandMuted">© 2026 GVN Organization - <a href="https://minecraft-jp.github.io/GVN-Organization/" target="_blank" class="gradient underline font-bold hover:opacity-80 transition-opacity">GVN ORG</a></p>
+                <p class="text-xs text-brandMuted">© 2026 GVN Organization - <a href="https://gvn-org.onrender.com/" onclick="window.open('https://gvn-org.onrender.com/', '_blank'); return false;" class="gradient underline font-bold hover:opacity-80 transition-opacity">GVN ORG</a></p>
             </div>
         </footer>
     </div>
@@ -3262,6 +3262,42 @@ window.__firebase_config = JSON.stringify({
             return likesAuthPromise;
         }
 
+        // Firestoreの失敗の理由(「Missing or insufficient permissions」など)を読み取る
+        async function likesHttpError(res) {
+            let detail = '';
+            try { const j = await res.json(); detail = (j && j.error && (j.error.message || j.error.status)) || ''; } catch (x) {}
+            return new Error('HTTP ' + res.status + (detail ? ' ' + String(detail).slice(0, 80) : ''));
+        }
+
+        // 今の「本人の券」の状態(画面内ログ用)。403のとき、どこが悪いかを見分けるために使う
+        async function likesAuthSummary() {
+            try {
+                const auth = await getLikesAuth();
+                const u = auth.currentUser;
+                if (!u) return 'ログインなし';
+                const r = await u.getIdTokenResult();
+                const dev = currentAccountKey();
+                return (u.isAnonymous ? '匿名' : '券') + ' ak=' + (r.claims.ak ? 'あり' : 'なし') + ' nm=' + (r.claims.nm ? 'あり' : 'なし') + ' 端末のキー=' + (dev ? 'あり' : 'なし')
+                    + ((r.claims.ak && dev && r.claims.ak !== dev) ? ' ★券とキーが一致しません' : '');
+            } catch (e) { return '状態を取得できません(' + ((e && e.message) || e) + ')'; }
+        }
+
+        // 失敗したときの、画面に出す文面(403のときは、原因の見当も付ける)
+        async function likesFailMessage(label, e) {
+            if (e && e.name === 'AbortError') return label + 'に失敗しました (応答なし。もう一度お試しください)';
+            const m = e && e.message ? e.message : '通信エラー';
+            let msg = label + 'に失敗しました (' + m + ')';
+            if (/HTTP 40[13]/.test(m)) {
+                const st = await likesAuthSummary();
+                try { pushAppLog('通信', label + '失敗: ' + m + ' / 券の状態: ' + st); } catch (x) {}
+                if (st.indexOf('匿名') === 0) msg += ' ログイン券が使えていません(認証サーバーの設定が未完了の可能性があります)';
+                else if (st.indexOf('一致しません') >= 0) msg += ' ログイン情報がずれています。ログアウトして、もう一度ログインしてください';
+                else if (st.indexOf('ak=なし') >= 0) msg += ' ログイン券に必要な情報がありません(認証サーバーの更新が必要かもしれません)';
+                else msg += ' 券は正しいので、Firestoreのルールが最新か確認してください';
+            }
+            return msg;
+        }
+
         async function likesAuthHeaders() {
             const auth = await getLikesAuth();
             if (!auth.currentUser) throw new Error('ログインが必要です');
@@ -3515,10 +3551,10 @@ window.__firebase_config = JSON.stringify({
                         } })
                     });
                 }
-                if (!res.ok) throw new Error('HTTP ' + res.status);
+                if (!res.ok) throw await likesHttpError(res);
             } catch (e) {
                 if (socialVideoId === videoId) { socialReactions = prev; renderSocial(); updateFavoriteBtnUI(); }
-                showToast("リアクションに失敗しました (" + (e && e.message ? e.message : '通信エラー') + ")", "system");
+                showToast(await likesFailMessage('リアクション', e), "system");
             }
         }
 
@@ -4048,11 +4084,7 @@ window.__firebase_config = JSON.stringify({
                 } };
                 if (replyTarget && replyTarget.id) body.fields.parentId = { stringValue: String(replyTarget.id).slice(0, 64) };
                 const res = await savesFetch(LIKES_DOCS + '/comments', { method: 'POST', headers: headers, body: JSON.stringify(body) });
-                if (!res.ok) {
-                    let detail = '';
-                    try { const j = await res.json(); detail = (j && j.error && (j.error.message || j.error.status)) || ''; } catch (x) {}
-                    throw new Error('HTTP ' + res.status + (detail ? ' ' + String(detail).slice(0, 80) : ''));
-                }
+                if (!res.ok) throw await likesHttpError(res);
                 const created = plainDoc(await res.json());
                 input.value = '';
                 if (replyTarget && replyTarget.id) expandedReplies.add(replyTarget.rootId || replyTarget.id);
@@ -4062,11 +4094,7 @@ window.__firebase_config = JSON.stringify({
                 if (socialVideoId === videoId) { socialComments.unshift(created); renderSocial(); }
                 setCommentStatus('');
             } catch (e) {
-                const m = e && e.message ? e.message : '通信エラー';
-                let hint = '';
-                if (e && e.name === 'AbortError') hint = ' 時間がかかりすぎました。もう一度お試しください';
-                else if (/HTTP 40[13]|PERMISSION/i.test(m)) hint = ' ログインの確認ができていません。いったんログアウトして、もう一度ログインしてください';
-                setCommentStatus('投稿に失敗しました (' + (e && e.name === 'AbortError' ? '応答なし' : m) + ')' + hint);
+                setCommentStatus(await likesFailMessage('投稿', e));
             } finally {
                 commentSending = false;
                 btn.disabled = false;
@@ -4218,7 +4246,7 @@ window.__firebase_config = JSON.stringify({
             if (!box) {
                 box = document.createElement('div');
                 box.id = 'blobProgress';
-                box.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:45;background:rgba(0,0,0,0.78);border:1px solid rgba(47,232,200,0.5);color:#2fe8c8;font:700 13px "IBM Plex Mono",monospace;padding:10px 16px;border-radius:12px;pointer-events:none;box-shadow:0 0 18px rgba(47,232,200,0.25);white-space:nowrap;';
+                box.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:45;background:rgba(0,0,0,0.78);border:1px solid color-mix(in srgb, var(--accent) 50%, transparent);color:var(--accent);font:700 13px ui-monospace,monospace;padding:10px 16px;border-radius:12px;pointer-events:none;box-shadow:0 0 18px color-mix(in srgb, var(--accent) 25%, transparent);white-space:nowrap;';
                 document.getElementById('videoContainer').appendChild(box);
             }
             const frames = ['\u2024', '\u2025', '\u2026'];
