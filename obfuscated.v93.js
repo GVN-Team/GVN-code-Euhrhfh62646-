@@ -2144,6 +2144,7 @@ window.__firebase_config = JSON.stringify({
         if (document.body) pkBoot(); else document.addEventListener('DOMContentLoaded', pkBoot);
 
         function initApp() {
+            loadFeatures();
             updateMediaSession();
             capturePendingLink();
             injectNewUi();
@@ -2410,6 +2411,7 @@ window.__firebase_config = JSON.stringify({
         });
 
         function recordHistory(videoId) {
+            if (!featureOn('history')) return;
             if (!currentUser) return;
             const now = new Date();
             const timeString = `${now.getMonth()+1}/${now.getDate()} ${now.getHours().toString().padStart(2,'0')}:${now.getMinutes().toString().padStart(2,'0')}`;
@@ -4063,6 +4065,7 @@ window.__firebase_config = JSON.stringify({
 
         let commentSendingAt = 0;
         async function postComment() {
+            if (!featureOn('comments')) return;
             if (commentSending && Date.now() - commentSendingAt < 45000) return;   // 送信中(45秒たっても終わらなければ、止まっているとみて、やり直せるようにする)
             if (!currentUser) { setCommentStatus('ログインが必要です'); return; }
             const input = document.getElementById('commentInput');
@@ -4652,7 +4655,7 @@ window.__firebase_config = JSON.stringify({
                 sy = e.touches[0].clientY;
                 clearTimeout(timer);
                 timer = setTimeout(() => {
-                    if (player.paused || player.ended) return;
+                    if (!featureOn('longPress') || player.paused || player.ended) return;
                     active = true;
                     prevRate = player.playbackRate;
                     player.playbackRate = 2;
@@ -4699,6 +4702,7 @@ window.__firebase_config = JSON.stringify({
         }
 
         function playRandom() {
+            if (!featureOn('random')) return;
             const pool = videos.filter(v => {
                 if (v.id === activeId) return false;
                 if (monthFilter && monthKeyOf(v) !== monthFilter) return false;
@@ -5681,6 +5685,7 @@ window.__firebase_config = JSON.stringify({
         }
 
         async function shareVideo() {
+            if (!featureOn('share')) return;
             let finalShareUrl = SHARE_CONFIG.url || (window.location.origin + window.location.pathname);
             const cur = videos.find(item => item.id === activeId);
             if (cur) {
@@ -5834,6 +5839,7 @@ window.__firebase_config = JSON.stringify({
         }
 
         async function downloadMedia() {
+            if (!featureOn('download')) return;
             const v = videos.find(item => item.id === activeId);
             if (!v) return;
 
@@ -6099,7 +6105,7 @@ window.__firebase_config = JSON.stringify({
                     sleepMinutes = 0;
                     updateToolsUI();
                     showToast("スリープタイマーで停止しました", "system");
-                } else if (appConfig.autoNext) {
+                } else if (appConfig.autoNext && featureOn('autoNext')) {
                     const nextId = getNextVideoId();
                     if (nextId) {
                         showToast("次の動画を再生します", "autoNext");
@@ -6890,6 +6896,7 @@ window.__firebase_config = JSON.stringify({
 
     // 最初に開いたとき: 通知を許可するか聞く
     function maybePrompt() {
+        if (!featureOn('push')) return;
         if (Notification.permission !== 'default' || ls.get(KEY_OFF) === '1') return;
         const lastLater = Number(ls.get(KEY_LATER) || 0);
         if (lastLater && Date.now() - lastLater < 7 * 86400000) return;
@@ -6951,6 +6958,58 @@ window.__firebase_config = JSON.stringify({
 // ---- ホーム画面アイコンの先読み ----
 // 「ホーム画面に追加」するときに、アイコンの読み込みが遅いのは、認証サーバーが眠っているため。
 // ページを開いたときに、先にアイコンを取りに行って、サーバーを起こしておく(端末にも覚えさせる)。
+// ===== 機能のON/OFF(gvn-org-setting の featureConfig/{siteId}) =====
+var featureOffCache = null;
+var FEATURE_CSS = {
+    comments: 'div:has(> #commentList)',
+    reactions: 'div:has(> #reactionBar)',
+    favorites: '#favoriteBtn,[onclick*="openFavoritesModal"]',
+    watchLater: '#saveBtn,[onclick*="openSavesModal"]',
+    share: 'button[onclick="shareVideo()"],#rangeBox',
+    download: '#downloadBtn',
+    stats: '#statsLine',
+    related: '#relatedBox',
+    random: '#randomBtn',
+    history: '[onclick*="openHistoryModal"],div.h-11:has(#config-recordHistory)',
+    autoNext: 'div.h-11:has(#config-autoNext)',
+    longPress: '#speedIndicator',
+    tools: '#toolsBtn,#toolsMenu,h3:has(+ div #sleepChipsS),div.mb-8:has(#sleepChipsS)',
+    pip: '#pipBtn',
+    airplay: '#airplayBtn',
+    theater: '#theaterBtn',
+    flyMarks: '#flyMarks',
+    externalLinks: '#externalLinksContainer',
+    push: '#pushToggleItem'
+};
+function featureCacheKey() { return 'feature_off_' + window.APP_UNIQUE_ID; }
+function featureOff() {
+    if (!featureOffCache) {
+        try { featureOffCache = JSON.parse(localStorage.getItem(featureCacheKey()) || '[]'); } catch (e) {}
+        if (!Array.isArray(featureOffCache)) featureOffCache = [];
+    }
+    return featureOffCache;
+}
+function featureOn(key) { return featureOff().indexOf(key) === -1; }
+function applyFeatures() {
+    let el = document.getElementById('featureStyle');
+    if (!el) { el = document.createElement('style'); el.id = 'featureStyle'; document.head.appendChild(el); }
+    // :has が使えない環境でも他の指定が無効にならないよう、1件ずつ書く
+    el.textContent = featureOff().filter((k) => FEATURE_CSS[k])
+        .map((k) => FEATURE_CSS[k].split(',').map((x) => x + '{display:none !important}').join('')).join('');
+}
+async function loadFeatures() {
+    applyFeatures();
+    try {
+        const res = await fetch('https://firestore.googleapis.com/v1/projects/gvn-org-setting/databases/(default)/documents/featureConfig/' + encodeURIComponent(window.APP_UNIQUE_ID), { cache: 'no-store' });
+        if (!res.ok && res.status !== 404) return; // 読めないときは前回の内容のまま
+        const json = res.ok ? await res.json() : {};
+        const list = (json.fields && json.fields.off && json.fields.off.arrayValue && json.fields.off.arrayValue.values) || [];
+        featureOffCache = list.map((v) => v.stringValue).filter(Boolean);
+        try { localStorage.setItem(featureCacheKey(), JSON.stringify(featureOffCache)); } catch (e) {}
+        applyFeatures();
+    } catch (e) {}
+}
+
 (function warmAppIcon() {
     if (navigator.standalone === true) return;   // すでにホーム画面から開いているときは、要らない
     setTimeout(() => {
