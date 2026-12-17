@@ -1676,12 +1676,45 @@ window.__firebase_config = JSON.stringify({
             lucide.createIcons();
         }
 
+async function exchangeDiscordCode(code, clientId, redirectUri) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 60000);
+    try {
+        const res = await fetch(String(AUTH_SERVER_URL || '').trim().replace(/\/+$/, '') + '/discord/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code, clientId, redirectUri }),
+            signal: ctrl.signal
+        });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok || !j.access_token) throw new Error(j.error || ('HTTP ' + res.status));
+        return j.access_token;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+function newOAuthState() {
+    const state = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
+    localStorage.setItem('discord_oauth_state', state);
+    return state;
+}
+
+function takeOAuthState(state) {
+    const saved = localStorage.getItem('discord_oauth_state');
+    localStorage.removeItem('discord_oauth_state');
+    return !!saved && saved === state;
+}
+
         function loginWithDiscord() {
             if (!DISCORD_CONFIG["verify-url"] || !DISCORD_CONFIG["client-id"]) {
                 displayLoginError('Discordの設定が読み込まれていません(discord-config-adminで保存してください)');
                 return;
             }
-            window.location.href = DISCORD_CONFIG["verify-url"];
+            const authUrl = new URL(DISCORD_CONFIG["verify-url"]);
+            authUrl.searchParams.set('response_type', 'code');
+            authUrl.searchParams.set('state', newOAuthState());
+            window.location.href = authUrl.toString();
         }
 
         async function fetchGuildMember(token) {
@@ -1699,12 +1732,14 @@ window.__firebase_config = JSON.stringify({
 
         async function handleDiscordCallback() {
             const urlParams = new URLSearchParams(window.location.search);
-            const hashParams = new URLSearchParams(window.location.hash.substring(1));
-            
             const code = urlParams.get('code');
-            const accessToken = hashParams.get('access_token') || urlParams.get('access_token');
+            const state = urlParams.get('state');
 
-            if (!code && !accessToken) return;
+            if (!code) {
+                // Discordで「キャンセル」したときなど
+                if (urlParams.get('error') && state) window.history.replaceState({}, document.title, window.location.pathname);
+                return;
+            }
 
             const errBox = document.getElementById('loginError');
             const btnArea = document.getElementById('loginBtnContainer');
@@ -1732,10 +1767,18 @@ window.__firebase_config = JSON.stringify({
             window.history.replaceState({}, document.title, window.location.pathname);
 
             try {
-                let token = accessToken;
-                
-                if (!token) {
-                    displayLoginError('Discord認証に失敗しました');
+                let token = '';
+                if (takeOAuthState(state)) {
+                    try {
+                        token = await exchangeDiscordCode(code, DISCORD_CONFIG["client-id"], new URL(DISCORD_CONFIG["verify-url"]).searchParams.get('redirect_uri'));
+                    } catch (e) {
+                        clearInterval(dotInterval);
+                        displayLoginError('Discord認証に失敗しました(' + e.message + ')');
+                        return;
+                    }
+                } else {
+                    clearInterval(dotInterval);
+                    displayLoginError('認証の確認に失敗しました。もう一度ログインしてください');
                     return;
                 }
 
