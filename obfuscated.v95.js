@@ -1695,7 +1695,9 @@ async function exchangeDiscordCode(code, clientId, redirectUri) {
 }
 
 function newOAuthState() {
-    const state = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
+    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
+    // 戻り先のサイトも一緒に入れる(バックエンドが読んで、このサイトへ戻す)
+    const state = btoa(JSON.stringify({ r: location.origin + location.pathname, n: nonce })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     localStorage.setItem('discord_oauth_state', state);
     return state;
 }
@@ -1712,6 +1714,7 @@ function takeOAuthState(state) {
                 return;
             }
             const authUrl = new URL(DISCORD_CONFIG["verify-url"]);
+            authUrl.searchParams.set('redirect_uri', String(AUTH_SERVER_URL || '').trim().replace(/\/+$/, '') + '/discord/callback');
             authUrl.searchParams.set('response_type', 'code');
             authUrl.searchParams.set('state', newOAuthState());
             window.location.href = authUrl.toString();
@@ -1770,7 +1773,7 @@ function takeOAuthState(state) {
                 let token = '';
                 if (takeOAuthState(state)) {
                     try {
-                        token = await exchangeDiscordCode(code, DISCORD_CONFIG["client-id"], new URL(DISCORD_CONFIG["verify-url"]).searchParams.get('redirect_uri'));
+                        token = await exchangeDiscordCode(code, DISCORD_CONFIG["client-id"], String(AUTH_SERVER_URL || '').trim().replace(/\/+$/, '') + '/discord/callback');
                     } catch (e) {
                         clearInterval(dotInterval);
                         displayLoginError('Discord認証に失敗しました(' + e.message + ')');
