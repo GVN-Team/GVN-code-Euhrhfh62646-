@@ -1708,7 +1708,15 @@ function takeOAuthState(state) {
     return !!saved && saved === state;
 }
 
+        function wakeAuthServer() {
+            try {
+                const base = String(AUTH_SERVER_URL || '').trim().replace(/\/+$/, '');
+                if (base) fetch(base + '/', { mode: 'no-cors', cache: 'no-store', keepalive: true }).catch(() => {});
+            } catch (e) {}
+        }
+
         function loginWithDiscord() {
+            wakeAuthServer();
             if (!DISCORD_CONFIG["verify-url"] || !DISCORD_CONFIG["client-id"]) {
                 displayLoginError('Discordの設定が読み込まれていません(discord-config-adminで保存してください)');
                 return;
@@ -1758,7 +1766,7 @@ function takeOAuthState(state) {
             const wait = (ms) => new Promise(r => setTimeout(r, ms));
             const setStep = async (msg) => {
                 if (loadMsg) loadMsg.textContent = msg;
-                await wait(300);
+                await wait(0);
             };
             if (loadTextContainer) {
                 loadTextContainer.classList.remove('hidden');
@@ -1786,6 +1794,8 @@ function takeOAuthState(state) {
                 }
 
                 await setStep('ユーザー情報を取得しています');
+                const memberPromise = fetchGuildMember(token);   // 同時に始める(待ち時間を短くする)
+                memberPromise.catch(() => {});
                 const userRes = await fetch('https://discord.com/api/v10/users/@me', {
                     headers: { Authorization: `Bearer ${token}` }
                 });
@@ -1805,7 +1815,7 @@ function takeOAuthState(state) {
                 }
 
                 await setStep('サーバーのメンバー情報を取得しています');
-                const guildMemberRes = await fetchGuildMember(token);
+                const guildMemberRes = await memberPromise;
 
                 if (!guildMemberRes.ok && guildMemberRes.status !== 404 && guildMemberRes.status !== 403) {
                     clearInterval(dotInterval);
@@ -2197,6 +2207,7 @@ function takeOAuthState(state) {
 
         function initApp() {
             loadFeatures();
+            wakeAuthServer();
             updateMediaSession();
             capturePendingLink();
             injectNewUi();
