@@ -1809,7 +1809,13 @@ function takeOAuthState(state) {
 
                 if (!guildMemberRes.ok && guildMemberRes.status !== 404 && guildMemberRes.status !== 403) {
                     clearInterval(dotInterval);
-                    displayLoginError(guildMemberRes.status === 429 || guildMemberRes.status >= 500 ? 'Discordが混み合っています。少し待ってからもう一度ログインしてください' : 'Discord認証に失敗しました。もう一度ログインしてください');
+                    let detail = 'HTTP ' + guildMemberRes.status;
+                    try {
+                        const j = await guildMemberRes.clone().json();
+                        if (j && j.retry_after) detail += ', ' + Math.ceil(j.retry_after) + '秒待つ';
+                        if (j && j.message) detail += ', ' + String(j.message).slice(0, 60);
+                    } catch (e) {}
+                    displayLoginError(guildMemberRes.status === 429 || guildMemberRes.status >= 500 ? 'Discordが混み合っています。少し待ってからもう一度ログインしてください(' + detail + ')' : 'Discord認証に失敗しました。もう一度ログインしてください(' + detail + ')');
                     return;
                 }
 
