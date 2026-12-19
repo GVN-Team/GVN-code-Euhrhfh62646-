@@ -27,6 +27,10 @@ const APP_LAYOUT_HTML = String.raw`
                         </svg>
                         <span>Discordでログイン</span>
                     </button>
+                                        <button type="button" id="chatterLoginBtn" style="display:none;background:#0b7a68;" onclick="if (typeof loginWithChatter === 'function') { loginWithChatter(); } else { document.getElementById('loginError').classList.remove('hidden'); document.getElementById('loginError').classList.add('flex'); document.getElementById('loginErrorMsg').textContent = '読み込み中です。数秒待ってからもう一度お試しください'; }" class="w-full  hover:opacity-90 text-white h-12 px-4 rounded-full font-bold transition-all shadow-lg flex items-center justify-center gap-2.5 text-sm active:scale-95">
+<img src="data:image/png;base64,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" alt="" class="w-5 h-5 flex-shrink-0" style="border-radius:5px;">
+<span>Chatterでログイン</span>
+</button>
                 </div>
             </form>
 
@@ -1694,7 +1698,8 @@ async function exchangeDiscordCode(code, clientId, redirectUri) {
     }
 }
 
-function newOAuthState() {
+function newOAuthState(provider) {
+    localStorage.setItem('discord_oauth_provider', provider || 'discord');
     const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join('');
     // 戻り先のサイトも一緒に入れる(バックエンドが読んで、このサイトへ戻す)
     const state = btoa(JSON.stringify({ r: location.origin + location.pathname, n: nonce })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -1713,6 +1718,77 @@ function takeOAuthState(state) {
                 const base = String(AUTH_SERVER_URL || '').trim().replace(/\/+$/, '');
                 if (base) fetch(base + '/', { mode: 'no-cors', cache: 'no-store', keepalive: true }).catch(() => {});
             } catch (e) {}
+        }
+
+        let chatterCfg = null;
+        async function loadChatterButton() {
+            try {
+                const base = String(AUTH_SERVER_URL || '').trim().replace(/\/+$/, '');
+                if (!base) return;
+                const res = await fetch(base + '/chatter/config?siteId=' + encodeURIComponent(window.APP_UNIQUE_ID), { cache: 'no-store' });
+                const j = await res.json();
+                if (j && j.enabled && j.clientId && j.authorizeUrl) {
+                    chatterCfg = j;
+                    const b = document.getElementById('chatterLoginBtn');
+                    if (b) b.style.display = 'flex';
+                }
+            } catch (e) {}
+        }
+
+        function loginWithChatter() {
+            wakeAuthServer();
+            if (!chatterCfg) { displayLoginError('Chatterログインはまだ使えません。少し待ってからもう一度お試しください'); return; }
+            const authUrl = new URL(chatterCfg.authorizeUrl);
+            authUrl.searchParams.set('client_id', chatterCfg.clientId);
+            authUrl.searchParams.set('redirect_uri', String(AUTH_SERVER_URL || '').trim().replace(/\/+$/, '') + '/discord/callback');
+            authUrl.searchParams.set('response_type', 'code');
+            authUrl.searchParams.set('scope', 'identify channels');
+            authUrl.searchParams.set('state', newOAuthState('chatter'));
+            window.location.href = authUrl.toString();
+        }
+
+        async function handleChatterCallback(code, state) {
+            const errBox = document.getElementById('loginError');
+            const btnArea = document.getElementById('loginBtnContainer');
+            const loadArea = document.getElementById('loadingArea');
+            const loadMsg = document.getElementById('loadingMsg');
+            errBox.classList.add('hidden');
+            btnArea.classList.add('hidden');
+            loadArea.classList.remove('hidden');
+            loadArea.classList.add('flex');
+            clearInterval(dotInterval);
+            startDots();
+            if (loadMsg) loadMsg.textContent = 'Chatterで確認しています';
+            window.history.replaceState({}, document.title, window.location.pathname);
+            const reasons = { 'not-member': '許可されたChatterのチャンネルに入っていません', 'no-role': 'このチャンネルでのロールが足りません', 'not-registered': 'Chatterのアカウント登録が済んでいません', 'chatter-disabled': 'このサイトのChatterログインは停止中です' };
+            if (!takeOAuthState(state)) { displayLoginError('認証の確認に失敗しました。もう一度ログインしてください'); return; }
+            const base = String(AUTH_SERVER_URL || '').trim().replace(/\/+$/, '');
+            try {
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 60000);
+                const res = await fetch(base + '/chatter/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ siteId: window.APP_UNIQUE_ID, code, redirectUri: base + '/discord/callback' }),
+                    signal: ctrl.signal
+                });
+                clearTimeout(timer);
+                const data = await res.json().catch(() => null);
+                if (!data || !data.success) {
+                    displayLoginError(reasons[data && data.error] || ('Chatter認証に失敗しました(' + ((data && data.error) || ('HTTP ' + res.status)) + ')'));
+                    return;
+                }
+                clearInterval(dotInterval);
+                setStoredData('session_auth_token', data.token);
+                setStoredData('session_user', data.username);
+                setStoredData('session_avatar', data.avatar || '');
+                setStoredData('session_discord_id', '');
+                setStoredData('session_discord_username', '');
+                setStoredData('session_discord_roles', []);
+                applyLoginState(data.username, data.avatar || '', '');
+            } catch (e) {
+                displayLoginError('Chatter認証に失敗しました(' + (e && e.name === 'AbortError' ? '時間切れ' : (e && e.message)) + ')');
+            }
         }
 
         function loginWithDiscord() {
@@ -1752,6 +1828,11 @@ function takeOAuthState(state) {
                 return;
             }
 
+            if (localStorage.getItem('discord_oauth_provider') === 'chatter') {
+                localStorage.removeItem('discord_oauth_provider');
+                return handleChatterCallback(code, state);
+            }
+            localStorage.removeItem('discord_oauth_provider');
             const errBox = document.getElementById('loginError');
             const btnArea = document.getElementById('loginBtnContainer');
             const loadArea = document.getElementById('loadingArea');
@@ -2207,6 +2288,7 @@ function takeOAuthState(state) {
 
         function initApp() {
             loadFeatures();
+            loadChatterButton();
             wakeAuthServer();
             updateMediaSession();
             capturePendingLink();
