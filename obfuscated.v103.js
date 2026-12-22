@@ -28,7 +28,7 @@ const APP_LAYOUT_HTML = String.raw`
                         <span>Discordでログイン</span>
                     </button>
                                         <button type="button" id="chatterLoginBtn" style="background:#ffffff;color:#111827;" onclick="if (typeof loginWithChatter === 'function') { loginWithChatter(); } else { document.getElementById('loginError').classList.remove('hidden'); document.getElementById('loginError').classList.add('flex'); document.getElementById('loginErrorMsg').textContent = '読み込み中です。数秒待ってからもう一度お試しください'; }" class="w-full  hover:opacity-90 text-white h-12 px-4 rounded-full font-bold transition-all shadow-lg flex items-center justify-center gap-2.5 text-sm active:scale-95">
-<img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1MTIiIGhlaWdodD0iNTEyIiB2aWV3Qm94PSI0NC44IDQ1IDU1MC40IDU1MC40Ij48dGl0bGU+Q2hhdHRlcjwvdGl0bGU+PHBhdGggZD0iTTIxNy43NyA1MTkuMzhMNzAuNTYgNTY5LjAzTDEyMS43IDQyMy44NEEyMzguNDkgMjM4LjQ5IDAgMSAxIDIxNy43NyA1MTkuMzhaIiBmaWxsPSJub25lIiBzdHJva2U9IiMwNTdlNjkiIHN0cm9rZS13aWR0aD0iNTEuNDIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPgo=" alt="" class="w-5 h-5 flex-shrink-0" style="box-sizing:border-box;padding:2px;">
+<img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1MTIiIGhlaWdodD0iNTEyIiB2aWV3Qm94PSI0NC44IDQ1IDU1MC40IDU1MC40Ij48dGl0bGU+Q2hhdHRlcjwvdGl0bGU+PHBhdGggZD0iTTIxNy43NyA1MTkuMzhMNzAuNTYgNTY5LjAzTDEyMS43IDQyMy44NEEyMzguNDkgMjM4LjQ5IDAgMSAxIDIxNy43NyA1MTkuMzhaIiBmaWxsPSJub25lIiBzdHJva2U9IiMwNTdlNjkiIHN0cm9rZS13aWR0aD0iNTEuNDIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPgo=" alt="" class="w-5 h-5 flex-shrink-0" style="box-sizing:border-box;padding:1.05px;">
 <span>Chatterでログイン</span>
 </button>
                 </div>
@@ -3562,6 +3562,12 @@ function takeOAuthState(state) {
                 const who = document.createElement('span');
                 who.className = 'text-[11px] font-black text-brandText truncate';
                 who.textContent = (c._id === pinnedId ? '📌 ' : '') + (c.name || '名無し');
+                if (c.isAi === true || c.uid === 'ai_gvn') {
+                    const aiTag = document.createElement('span');
+                    aiTag.className = 'ml-1 px-1 rounded text-[9px] font-black bg-brandAccent text-black';
+                    aiTag.textContent = 'AI';
+                    who.appendChild(aiTag);
+                }
                 const target = c.parentId ? byId.get(c.parentId) : null;
                 if (target && target._id !== rootIdOf(c)) {
                     const arrow = document.createElement('span');
@@ -4241,11 +4247,46 @@ function takeOAuthState(state) {
                 lastCommentAt = Date.now();
                 if (socialVideoId === videoId) { socialComments.unshift(created); renderSocial(); }
                 setCommentStatus('');
+                if (/[@＠]gvn/i.test(text) && created._id) requestAiReply(created._id, videoId);
             } catch (e) {
                 setCommentStatus(await likesFailMessage('投稿', e));
             } finally {
                 commentSending = false;
                 btn.disabled = false;
+            }
+        }
+
+        // コメントに @GVN と書いたとき、AIが返信する
+        async function requestAiReply(commentId, videoId) {
+            const cred = gateCredentials();
+            if (!cred) return;
+            const v = videos.find((x) => x.id === videoId) || {};
+            const frames = ['․', '‥', '…'];
+            let n = 0;
+            setCommentStatus('AIが考えています' + frames[0]);
+            const timer = setInterval(() => setCommentStatus('AIが考えています' + frames[++n % 3]), 100);
+            try {
+                const ctrl = new AbortController();
+                const t = setTimeout(() => ctrl.abort(), 70000);
+                const res = await fetch(trackBase() + '/ai/comment-reply', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl.signal,
+                    body: JSON.stringify(Object.assign({
+                        siteId: window.APP_UNIQUE_ID, videoId, commentId,
+                        title: v.title || '', description: v.description || v.desc || '',
+                        thumbnailUrl: v.thumbnail ? mediaUrl(v.thumbnail) : ''
+                    }, cred))
+                });
+                clearTimeout(t);
+                const data = await res.json().catch(() => null);
+                if (!data || !data.success) throw new Error((data && data.error) || ('HTTP ' + res.status));
+                if (socialVideoId === videoId && data.comment) { socialComments.unshift(data.comment); renderSocial(); }
+                setCommentStatus('');
+            } catch (e) {
+                const msg = { 'too-many-requests': '使いすぎです。少し待ってください', 'ai-not-configured': 'AIコメントはまだ準備中です', 'already-replied': 'すでにAIが返信しています' }[e && e.message] || ('AIの返信に失敗しました(' + (e && e.name === 'AbortError' ? '時間切れ' : (e && e.message)) + ')');
+                setCommentStatus(msg);
+                setTimeout(() => setCommentStatus(''), 5000);
+            } finally {
+                clearInterval(timer);
             }
         }
 
@@ -7151,6 +7192,19 @@ async function loadFeatures() {
         applyFeatures();
     } catch (e) {}
 }
+
+// 画像・サムネの長押し保存(「写真に追加」のメニュー)を出さない。ダウンロードボタンの機能とは別
+(function blockImageSave() {
+    try {
+        const st = document.createElement('style');
+        st.id = 'noImageSaveStyle';
+        st.textContent = 'img,canvas,[style*="background-image"]{-webkit-touch-callout:none !important;-webkit-user-select:none !important;user-select:none !important;-webkit-user-drag:none !important}';
+        document.head.appendChild(st);
+        const isImg = (t) => t && t.closest && t.closest('img,canvas,[style*="background-image"]');
+        document.addEventListener('contextmenu', (e) => { if (isImg(e.target)) e.preventDefault(); }, true);
+        document.addEventListener('dragstart', (e) => { if (isImg(e.target)) e.preventDefault(); }, true);
+    } catch (e) {}
+})();
 
 (function warmAppIcon() {
     if (navigator.standalone === true) return;   // すでにホーム画面から開いているときは、要らない
