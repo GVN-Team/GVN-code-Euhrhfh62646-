@@ -2285,6 +2285,7 @@ function takeOAuthState(state) {
 
         function initApp() {
             loadFeatures();
+            setupMentionPicker();
             loadChatterButton();
             wakeAuthServer();
             updateMediaSession();
@@ -3328,6 +3329,7 @@ function takeOAuthState(state) {
         let commentSending = false;
         let lastCommentAt = 0;
         let replyTarget = null;
+        let replyPrefilled = '';   // 返信ボタンで自動で入れた「@名前 」
         let commentSort = 'new';
         const expandedReplies = new Set();
         let statsMap = {};
@@ -4191,7 +4193,13 @@ function takeOAuthState(state) {
             const x = document.createElement('button');
             x.className = 'text-brandMuted hover:text-red-500 p-1';
             x.textContent = '×';
-            x.onclick = () => { replyTarget = null; updateReplyBanner(); };
+            x.onclick = () => {
+                replyTarget = null;
+                updateReplyBanner();
+                const inp = document.getElementById('commentInput');
+                if (inp && replyPrefilled && inp.value === replyPrefilled) inp.value = '';   // 自動で入れた分だけ消す
+                replyPrefilled = '';
+            };
             bar.appendChild(label);
             bar.appendChild(x);
         }
@@ -4205,10 +4213,16 @@ function takeOAuthState(state) {
                 if (!cur || !cur.parentId || !byIdNow.has(cur.parentId)) break;
                 rootId = cur.parentId;
             }
-            replyTarget = { id: c._id, rootId: rootId, name: c.name };
+            replyTarget = { id: c._id, rootId: rootId, name: c.name, isAi: c.isAi === true || c.uid === 'ai_gvn' };
             updateReplyBanner();
             const input = document.getElementById('commentInput');
-            if (input) { input.focus(); }
+            if (input) {
+                // 返信する相手を、文の先頭に「@名前 」で入れる
+                const prefix = '@' + String(c.name || '名無し').replace(/[@＠\s]+/g, ' ').trim() + ' ';
+                if (!input.value.trim() || input.value === replyPrefilled) { input.value = prefix; replyPrefilled = prefix; }
+                input.focus();
+                try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) {}
+            }
         }
 
         let commentSendingAt = 0;
@@ -4219,7 +4233,7 @@ function takeOAuthState(state) {
             const input = document.getElementById('commentInput');
             const btn = document.getElementById('commentSendBtn');
             const text = input.value.trim();
-            if (!text) return;
+            if (!text || (replyPrefilled && text === replyPrefilled.trim())) return;   // 「@名前」だけは送らない
             if (Date.now() - lastCommentAt < 5000) { setCommentStatus('連続投稿はできません。少し待ってください'); return; }
             commentSending = true;
             commentSendingAt = Date.now();
@@ -4242,12 +4256,14 @@ function takeOAuthState(state) {
                 const created = plainDoc(await res.json());
                 input.value = '';
                 if (replyTarget && replyTarget.id) expandedReplies.add(replyTarget.rootId || replyTarget.id);
+                const replyToAi = !!(replyTarget && replyTarget.isAi);
                 replyTarget = null;
+                replyPrefilled = '';
                 updateReplyBanner();
                 lastCommentAt = Date.now();
                 if (socialVideoId === videoId) { socialComments.unshift(created); renderSocial(); }
                 setCommentStatus('');
-                if (/[@＠]gvn/i.test(text) && created._id) requestAiReply(created._id, videoId);
+                if ((/[@＠]gvn/i.test(text) || replyToAi) && created._id) requestAiReply(created._id, videoId);
             } catch (e) {
                 setCommentStatus(await likesFailMessage('投稿', e));
             } finally {
@@ -4256,11 +4272,82 @@ function takeOAuthState(state) {
             }
         }
 
+        // コメント欄で @ を打つと、このサイトでログインした人の一覧を出す
+        let mentionUsers = null, mentionLoadedAt = 0;
+        async function loadMentionUsers() {
+            if (mentionUsers && Date.now() - mentionLoadedAt < 300000) return;
+            const cred = gateCredentials();
+            if (!cred) return;
+            try {
+                const res = await fetch(trackBase() + '/mentions/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ siteId: window.APP_UNIQUE_ID }, cred)) });
+                const j = await res.json();
+                if (j && j.success && Array.isArray(j.users)) { mentionUsers = j.users; mentionLoadedAt = Date.now(); }
+            } catch (e) {}
+        }
+
+        function setupMentionPicker() {
+            const input = document.getElementById('commentInput');
+            if (!input || input.dataset.mentionReady) return;
+            input.dataset.mentionReady = '1';
+            const row = input.parentNode;
+            row.style.position = 'relative';
+            const box = document.createElement('div');
+            box.id = 'mentionBox';
+            box.className = 'hidden absolute left-0 right-0 bg-brandSurface border border-brandBorder rounded-xl overflow-hidden z-50 max-h-52 overflow-y-auto shadow-lg';
+            box.style.bottom = '100%';
+            box.style.marginBottom = '6px';
+            row.appendChild(box);
+            const hide = () => box.classList.add('hidden');
+            const pick = (name) => {
+                const pos = input.selectionStart || input.value.length;
+                const m = /(^|\s)@([^\s@]*)$/.exec(input.value.slice(0, pos));
+                if (!m) return hide();
+                const start = pos - m[2].length - 1;
+                input.value = input.value.slice(0, start) + '@' + name + ' ' + input.value.slice(pos);
+                const np = start + name.length + 2;
+                input.focus();
+                try { input.setSelectionRange(np, np); } catch (e) {}
+                hide();
+            };
+            const render = async () => {
+                const pos = input.selectionStart || input.value.length;
+                const m = /(^|\s)@([^\s@]{0,30})$/.exec(input.value.slice(0, pos));
+                if (!m) return hide();
+                await loadMentionUsers();
+                const q = m[2].toLowerCase();
+                const seen = new Set();
+                const names = [{ name: 'GVN', ai: true }].concat(mentionUsers || []).filter((u) => { const k = u.name.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return k.includes(q); }).slice(0, 8);
+                if (!names.length) return hide();
+                box.textContent = '';
+                names.forEach((u) => {
+                    const b = document.createElement('button');
+                    b.type = 'button';
+                    b.className = 'w-full text-left px-3 py-2 text-sm text-brandText hover:bg-brandBg flex items-center gap-2';
+                    const t = document.createElement('span');
+                    t.textContent = '@' + u.name;
+                    b.appendChild(t);
+                    if (u.ai) {
+                        const tag = document.createElement('span');
+                        tag.className = 'px-1 rounded text-[9px] font-black bg-brandAccent text-black';
+                        tag.textContent = 'AI';
+                        b.appendChild(tag);
+                    }
+                    b.addEventListener('mousedown', (e) => e.preventDefault());   // 入力欄から、キーボードが外れないように
+                    b.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+                    b.addEventListener('click', () => pick(u.name));
+                    box.appendChild(b);
+                });
+                box.classList.remove('hidden');
+            };
+            input.addEventListener('input', render);
+            input.addEventListener('click', render);
+            input.addEventListener('blur', () => setTimeout(hide, 150));
+        }
+
         // コメントに @GVN と書いたとき、AIが返信する
         async function requestAiReply(commentId, videoId) {
             const cred = gateCredentials();
             if (!cred) return;
-            const v = videos.find((x) => x.id === videoId) || {};
             const frames = ['․', '‥', '…'];
             let n = 0;
             setCommentStatus('AIが考えています' + frames[0]);
@@ -4271,15 +4358,21 @@ function takeOAuthState(state) {
                 const res = await fetch(trackBase() + '/ai/comment-reply', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl.signal,
                     body: JSON.stringify(Object.assign({
-                        siteId: window.APP_UNIQUE_ID, videoId, commentId,
-                        title: v.title || '', description: v.description || v.desc || '',
-                        thumbnailUrl: v.thumbnail ? mediaUrl(v.thumbnail) : ''
+                        siteId: window.APP_UNIQUE_ID, videoId, commentId
                     }, cred))
                 });
                 clearTimeout(t);
                 const data = await res.json().catch(() => null);
                 if (!data || !data.success) throw new Error((data && data.error) || ('HTTP ' + res.status));
-                if (socialVideoId === videoId && data.comment) { socialComments.unshift(data.comment); renderSocial(); }
+                if (socialVideoId === videoId && data.comment) {
+                    // 返信の一覧が閉じていても、AIの返信が見えるように、一番上のコメントを開いておく
+                    const byId = new Map(socialComments.map((x) => [x._id, x]));
+                    let rootId = commentId;
+                    for (let i = 0; i < 30; i++) { const cur = byId.get(rootId); if (!cur || !cur.parentId || !byId.has(cur.parentId)) break; rootId = cur.parentId; }
+                    expandedReplies.add(rootId);
+                    socialComments.unshift(data.comment);
+                    renderSocial();
+                }
                 setCommentStatus('');
             } catch (e) {
                 const msg = { 'too-many-requests': '使いすぎです。少し待ってください', 'ai-not-configured': 'AIコメントはまだ準備中です', 'already-replied': 'すでにAIが返信しています' }[e && e.message] || ('AIの返信に失敗しました(' + (e && e.name === 'AbortError' ? '時間切れ' : (e && e.message)) + ')');
