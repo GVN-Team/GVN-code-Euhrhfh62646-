@@ -338,6 +338,15 @@ const APP_LAYOUT_HTML = String.raw`
             
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8">
                 <label class="block">
+                    <span class="text-xs text-brandMuted block mb-1 font-bold">画像の自動送り</span>
+                    <select id="config-imgAuto" class="w-full h-11 px-3 rounded bg-brandBg text-brandText border border-brandBorder outline-none font-bold text-sm" onchange="try{localStorage.setItem('imgAuto',this.value)}catch(e){}">
+                        <option value="0">オフ</option>
+                        <option value="3">3秒ごと</option>
+                        <option value="5">5秒ごと</option>
+                        <option value="10">10秒ごと</option>
+                    </select>
+                </label>
+                <label class="block">
                     <span class="text-xs text-brandMuted block mb-1 font-bold">再生速度</span>
                     <select id="config-playbackRate" class="w-full h-11 px-3 rounded bg-brandBg text-brandText border border-brandBorder outline-none font-bold text-sm" onchange="updateAppConfig('playbackRate', parseFloat(this.value))">
                         <option value="0.5">0.5x (スロー)</option>
@@ -5045,6 +5054,9 @@ function takeOAuthState(state) {
             #videoContainer.pseudo-fs { position: fixed !important; top: 0; left: 0; right: 0; bottom: 0; width: auto !important; height: auto !important; max-width: none !important; aspect-ratio: auto !important; border-radius: 0 !important; border: 0 !important; z-index: 9999 !important; background: #000 !important; }
             #videoContainer.fs-active #playerControls #volumeBar { width: 128px !important; }
             body.fs-on { background: #000 !important; }
+            #imageIndicators { left: 50%; right: auto; transform: translateX(-50%); padding: 7px 12px; border-radius: 99px; background: rgba(0,0,0,.7); }
+            #imageIndicators:empty { display: none; }
+            #imageIndicators > * { box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
             #videoContainer.fs-active #imageViewer, #videoContainer.fs-active #imageViewer * { touch-action: none !important; overscroll-behavior: none; }
             body.fs-on header, body.fs-on footer, body.fs-on #mainLayoutGrid > :not(#playerColumn), body.fs-on #playerColumn > :not(#videoContainer) { display: none !important; }
             #pipBtn { display: none !important; }
@@ -5125,6 +5137,7 @@ function takeOAuthState(state) {
         }
 
         function openSettings() {
+            try { document.getElementById('config-imgAuto').value = localStorage.getItem('imgAuto') || '0'; } catch (e) {}
             updatePasskeyRow();
             const modal = document.getElementById('settingsModal');
             const wrapper = document.getElementById('settingsModalScaleWrapper');
@@ -5664,7 +5677,7 @@ function takeOAuthState(state) {
                 let size = 8;
                 if (from > 0 && k < 2) size = k === 0 ? 4 : 6;
                 if (from + 5 < n && k > 2) size = k === 4 ? 4 : 6;
-                dots[i].className = 'rounded-full transition-all duration-300 flex-shrink-0 ' + (i === currentImageIndex ? 'bg-brandAccent' : 'bg-white/50');
+                dots[i].className = 'rounded-full transition-all duration-300 flex-shrink-0 ' + (i === currentImageIndex ? 'bg-brandAccent' : 'bg-white');
                 dots[i].style.cssText = k < 0 || k > 4 ? 'display:none' : 'width:' + size + 'px;height:' + size + 'px;align-self:center';
             }
 
@@ -5687,6 +5700,23 @@ function takeOAuthState(state) {
                 updateImageViewer();
             }
         }
+
+        // 画像の自動送り(手で切り替えたら数え直し。拡大中・設定中・裏画面では止める)
+        let autoSec = 0, autoKey = '';
+        setInterval(() => {
+            let n = 0;
+            try { n = Number(localStorage.getItem('imgAuto')) || 0; } catch (e) {}
+            const v = document.getElementById('imageViewer');
+            const modal = document.getElementById('settingsModal');
+            const key = currentImageIndex + '|' + currentImages[0];
+            if (!n || !v || v.classList.contains('hidden') || imgZoom.scale > 1 || document.hidden || currentImages.length < 2 || (modal && !modal.classList.contains('hidden')) || key !== autoKey) {
+                autoSec = 0; autoKey = key; return;
+            }
+            if (++autoSec >= n) {
+                currentImageIndex = (currentImageIndex + 1) % currentImages.length;
+                updateImageViewer();
+            }
+        }, 1000);
 
         let touchStartX = 0;
         let touchEndX = 0;
@@ -5808,6 +5838,15 @@ function takeOAuthState(state) {
                 const t = e.changedTouches[0];
                 if (mode === 'swipe') {
                     touchEndX = t.clientX;
+                    // 全画面: 上から下へのスワイプで終了
+                    const dy = t.clientY - lastY;
+                    const fs = isPseudoFullscreen() || document.fullscreenElement || document.webkitFullscreenElement;
+                    if (fs && dy > 70 && dy > Math.abs(touchStartX - touchEndX) * 1.5) {
+                        clearTimeout(tapTimer);
+                        document.getElementById('fullscreenBtn').click();
+                        mode = null;
+                        return;
+                    }
                     if (Math.abs(touchStartX - touchEndX) > 40) {
                         handleSwipe();
                         mode = null;
