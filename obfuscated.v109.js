@@ -108,7 +108,9 @@ const APP_LAYOUT_HTML = String.raw`
                             <i data-lucide="chevron-right" class="w-5 h-5 sm:w-6 sm:h-6"></i>
                         </button>
                         
-                                                <button type="button" onclick="event.stopPropagation(); document.getElementById('fullscreenBtn').click()" class="absolute top-3 left-3 w-11 h-11 rounded-full bg-black/60 text-white text-xl z-30 border border-white/10" aria-label="全画面">⛶</button>
+                                                <button type="button" id="imgFsBtn" onclick="event.stopPropagation(); document.getElementById('fullscreenBtn').click()" class="img-top-btn absolute w-11 h-11 rounded-full bg-black/60 text-white text-xl z-30 border border-white/10 flex items-center justify-center" style="left:12px" aria-label="全画面">⛶</button>
+                        <button type="button" onclick="event.stopPropagation(); setImgAuto()" class="img-top-btn absolute w-11 h-11 rounded-full bg-black/60 text-white text-xl z-30 border border-white/10 flex items-center justify-center" style="left:64px" aria-label="自動送りの設定">⚙</button>
+                        <div id="imgAutoMenu" class="img-top-btn absolute hidden z-30 p-2 rounded-xl bg-black/85 border border-white/10 text-white" style="left:12px; margin-top:52px"><div class="text-[11px] mb-1">自動でページを送る</div><div class="flex gap-1"><button type="button" data-sec="0" class="tool-chip" onclick="event.stopPropagation(); setImgAuto(0)">オフ</button><button type="button" data-sec="3" class="tool-chip" onclick="event.stopPropagation(); setImgAuto(3)">3秒</button><button type="button" data-sec="5" class="tool-chip" onclick="event.stopPropagation(); setImgAuto(5)">5秒</button><button type="button" data-sec="10" class="tool-chip" onclick="event.stopPropagation(); setImgAuto(10)">10秒</button></div></div>
 
                         <div id="imageIndicators" class="absolute bottom-4 left-0 right-0 flex justify-center gap-2 z-30"></div>
                         
@@ -5056,6 +5058,12 @@ function takeOAuthState(state) {
             body.fs-on { background: #000 !important; }
             #imageIndicators { left: 50%; right: auto; transform: translateX(-50%); padding: 7px 12px; border-radius: 99px; background: rgba(0,0,0,.7); }
             #imageIndicators:empty { display: none; }
+            #imageIndicators { bottom: 34px; }
+            #videoContainer.fs-active #imageIndicators { bottom: calc(env(safe-area-inset-bottom, 0px) + 56px); }
+            .img-top-btn { top: 12px; }
+            #videoContainer.fs-active .img-top-btn { top: max(12px, env(safe-area-inset-top, 0px)); }
+            html.standalone #videoContainer.fs-active #imageIndicators { bottom: calc(env(safe-area-inset-bottom, 0px) + 80px); }
+            html.standalone #videoContainer.fs-active #playerControls { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 36px) !important; }
             #imageIndicators > * { box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
             #videoContainer.fs-active #imageViewer, #videoContainer.fs-active #imageViewer * { touch-action: none !important; overscroll-behavior: none; }
             body.fs-on header, body.fs-on footer, body.fs-on #mainLayoutGrid > :not(#playerColumn), body.fs-on #playerColumn > :not(#videoContainer) { display: none !important; }
@@ -5701,6 +5709,21 @@ function takeOAuthState(state) {
             }
         }
 
+        // 引数なし: メニューの開閉 / 秒数あり: 保存して閉じる
+        function setImgAuto(sec) {
+            const menu = document.getElementById('imgAutoMenu');
+            let cur = '0';
+            try {
+                if (sec !== undefined) localStorage.setItem('imgAuto', sec);
+                cur = localStorage.getItem('imgAuto') || '0';
+            } catch (e) {}
+            menu.classList.toggle('hidden', sec !== undefined || !menu.classList.contains('hidden'));
+            menu.querySelectorAll('[data-sec]').forEach((b) => { b.style.background = b.dataset.sec === cur ? 'var(--grad-start)' : 'transparent'; });
+        }
+        window.setImgAuto = setImgAuto;
+        // ホーム画面から開いたかどうか
+        if (navigator.standalone || window.matchMedia('(display-mode: standalone)').matches) document.documentElement.classList.add('standalone');
+
         // 画像の自動送り(手で切り替えたら数え直し。拡大中・設定中・裏画面では止める)
         let autoSec = 0, autoKey = '';
         setInterval(() => {
@@ -5838,12 +5861,11 @@ function takeOAuthState(state) {
                 const t = e.changedTouches[0];
                 if (mode === 'swipe') {
                     touchEndX = t.clientX;
-                    // 全画面: 上から下へのスワイプで終了
+                    // 全画面の下スワイプは、setupSwipeDownExit が処理する(ここではタップやページ送りをしない)
                     const dy = t.clientY - lastY;
                     const fs = isPseudoFullscreen() || document.fullscreenElement || document.webkitFullscreenElement;
-                    if (fs && dy > 70 && dy > Math.abs(touchStartX - touchEndX) * 1.5) {
+                    if (fs && dy > 20 && dy > Math.abs(touchStartX - touchEndX)) {
                         clearTimeout(tapTimer);
-                        document.getElementById('fullscreenBtn').click();
                         mode = null;
                         return;
                     }
@@ -6797,8 +6819,10 @@ function takeOAuthState(state) {
                 }
             }
 
-            overlay.addEventListener('touchstart', (e) => {
-                single = e.touches.length === 1;
+            [overlay, document.getElementById('imageViewer')].forEach((target) => {
+            if (!target) return;
+            target.addEventListener('touchstart', (e) => {
+                single = e.touches.length === 1 && !(target.id === 'imageViewer' && imgZoom.scale > 1);
                 mode = '';
                 prog = 0;
                 lastDy = 0;
@@ -6808,7 +6832,7 @@ function takeOAuthState(state) {
                 st = Date.now();
             }, { passive: true });
 
-            overlay.addEventListener('touchmove', (e) => {
+            target.addEventListener('touchmove', (e) => {
                 if (!single || controlsLocked || !inFs() || e.touches.length !== 1) return;
                 const dx = e.touches[0].clientX - sx;
                 const dy = e.touches[0].clientY - sy;
@@ -6821,7 +6845,7 @@ function takeOAuthState(state) {
                 shrink(dx, dy);
             }, { passive: false });
 
-            overlay.addEventListener('touchend', (e) => {
+            target.addEventListener('touchend', (e) => {
                 if (mode !== 'drag') { mode = ''; return; }
                 mode = '';
                 const fast = Date.now() - st < 350 && lastDy >= 90;
@@ -6830,10 +6854,11 @@ function takeOAuthState(state) {
                 else if (dismiss) exitFullscreenAny();
             }, { passive: true });
 
-            overlay.addEventListener('touchcancel', () => {
+            target.addEventListener('touchcancel', () => {
                 if (mode === 'drag') release(false);
                 mode = '';
             }, { passive: true });
+            });
         }
 
         // 全画面のとき: 全画面ボタンを「縮める」矢印に、ロックとツールのボタンを表示する
@@ -6918,6 +6943,8 @@ function takeOAuthState(state) {
             }
             const fsBox = document.getElementById('videoContainer');
             if (fsBox) fsBox.classList.toggle('fs-active', isFs);
+            const imgFs = document.getElementById('imgFsBtn');
+            if (imgFs && fsBtn) { imgFs.innerHTML = isFs ? fsBtn.innerHTML : '⛶'; imgFs.setAttribute('aria-label', isFs ? '小さい画面に戻す' : '全画面'); }
             const lockEl = document.getElementById('lockBtn');
             const toolsEl = document.getElementById('toolsBtn');
             if (lockEl) lockEl.style.display = isFs ? 'flex' : 'none';
