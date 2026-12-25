@@ -110,7 +110,7 @@ const APP_LAYOUT_HTML = String.raw`
                         
                                                 <button type="button" id="imgFsBtn" onclick="event.stopPropagation(); document.getElementById('fullscreenBtn').click()" class="img-top-btn absolute w-11 h-11 rounded-full bg-black/60 text-white text-xl z-30 border border-white/10 flex items-center justify-center" style="left:12px" aria-label="全画面">⛶</button>
                         <button type="button" onclick="event.stopPropagation(); setImgAuto()" class="img-top-btn absolute w-11 h-11 rounded-full bg-black/60 text-white text-xl z-30 border border-white/10 flex items-center justify-center" style="left:64px" aria-label="自動送りの設定"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-5 h-5"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
-                        <div id="imgAutoMenu" class="img-top-btn absolute hidden z-30 p-2 rounded-xl bg-black/85 border border-white/10 text-white" style="left:12px; margin-top:52px"><div class="text-[11px] mb-1">自動でページを送る</div><div class="flex gap-1"><button type="button" data-sec="0" class="tool-chip" onclick="event.stopPropagation(); setImgAuto(0)">オフ</button><button type="button" data-sec="3" class="tool-chip" onclick="event.stopPropagation(); setImgAuto(3)">3秒</button><button type="button" data-sec="5" class="tool-chip" onclick="event.stopPropagation(); setImgAuto(5)">5秒</button><button type="button" data-sec="10" class="tool-chip" onclick="event.stopPropagation(); setImgAuto(10)">10秒</button></div></div>
+                        <div id="imgAutoMenu" class="img-top-btn absolute hidden z-30 p-2 rounded-xl bg-black/85 border border-white/10 text-white" style="left:12px; margin-top:52px"><div class="text-[11px] mb-1">自動でページを送る</div><div class="flex gap-1"><button type="button" data-sec="0" class="tool-chip" onclick="event.stopPropagation(); setImgAuto(0)">オフ</button><button type="button" data-sec="3" class="tool-chip" onclick="event.stopPropagation(); setImgAuto(3)">3秒</button><button type="button" data-sec="5" class="tool-chip" onclick="event.stopPropagation(); setImgAuto(5)">5秒</button><button type="button" data-sec="10" class="tool-chip" onclick="event.stopPropagation(); setImgAuto(10)">10秒</button></div><div class="text-[11px] mt-2 mb-1">操作をやめてから点を消す</div><div class="flex gap-1"><button type="button" data-hide="0" class="tool-chip" onclick="event.stopPropagation(); setDotHide(0)">常に表示</button><button type="button" data-hide="2" class="tool-chip" onclick="event.stopPropagation(); setDotHide(2)">2秒</button><button type="button" data-hide="3" class="tool-chip" onclick="event.stopPropagation(); setDotHide(3)">3秒</button><button type="button" data-hide="5" class="tool-chip" onclick="event.stopPropagation(); setDotHide(5)">5秒</button></div></div>
 
                         <div id="imageIndicators" class="absolute bottom-4 left-0 right-0 flex justify-center gap-2 z-30"></div>
                         
@@ -5058,7 +5058,8 @@ function takeOAuthState(state) {
             body.fs-on { background: #000 !important; }
             #imageIndicators { left: 50%; right: auto; transform: translateX(-50%); padding: 7px 12px; border-radius: 99px; background: rgba(0,0,0,.7); }
             #imageIndicators:empty { display: none; }
-            #imageIndicators { bottom: 26px; }
+            #imageIndicators { transition: opacity .25s; min-height: 34px; min-width: 96px; align-items: center; touch-action: none; cursor: ew-resize; }
+            #imageIndicators { bottom: 16px; }
             #videoContainer.fs-active #imageIndicators { bottom: calc(env(safe-area-inset-bottom, 0px) + 48px); }
             .img-top-btn { top: 12px; }
             #videoContainer.fs-active .img-top-btn { top: max(12px, env(safe-area-inset-top, 0px)); }
@@ -5721,6 +5722,54 @@ function takeOAuthState(state) {
             menu.querySelectorAll('[data-sec]').forEach((b) => { b.style.background = b.dataset.sec === cur ? 'var(--grad-start)' : 'transparent'; });
         }
         window.setImgAuto = setImgAuto;
+
+        // 下の点: 操作をやめて設定した秒数がたったら消す(画面を触るとまた出る)
+        let dotTimer = 0, dotBusy = false, dotSet = '';
+        function showDots() {
+            const d = document.getElementById('imageIndicators');
+            if (!d) return;
+            clearTimeout(dotTimer);
+            d.style.opacity = '1';
+            let n = 0;
+            try { n = Number(localStorage.getItem('dotHide')) || 0; } catch (e) {}
+            if (n && !dotBusy) dotTimer = setTimeout(() => { d.style.opacity = '0'; }, n * 1000);
+            document.querySelectorAll('#imgAutoMenu [data-hide]').forEach((b) => { b.style.background = b.dataset.hide === String(n) ? 'var(--grad-start)' : 'transparent'; });
+        }
+        function setDotHide(sec) {
+            try { localStorage.setItem('dotHide', sec); } catch (e) {}
+            showDots();
+        }
+        window.setDotHide = setDotHide;
+
+        // 点を左右になぞると、ページを一気に進める・戻す
+        function setupDotScrub() {
+            const d = document.getElementById('imageIndicators');
+            const v = document.getElementById('imageViewer');
+            if (!d || !v) return;
+            ['touchstart', 'touchend', 'pointerup'].forEach((t) => v.addEventListener(t, showDots, { passive: true, capture: true }));
+            v.addEventListener('click', showDots, true);
+            let x = 0, from = 0;
+            const start = (cx) => { dotBusy = true; x = cx; from = currentImageIndex; showDots(); };
+            const move = (cx) => {
+                if (!dotBusy) return;
+                const step = Math.max(8, Math.min(28, 240 / currentImages.length));
+                const next = Math.max(0, Math.min(currentImages.length - 1, from + Math.round((cx - x) / step)));
+                if (next !== currentImageIndex) { currentImageIndex = next; updateImageViewer(); }
+            };
+            const end = () => { dotBusy = false; showDots(); };
+            const stop = (e) => { e.stopPropagation(); if (e.cancelable) e.preventDefault(); };
+            d.addEventListener('touchstart', (e) => { stop(e); start(e.touches[0].clientX); }, { passive: false });
+            d.addEventListener('touchmove', (e) => { stop(e); move(e.touches[0].clientX); }, { passive: false });
+            d.addEventListener('touchend', (e) => { stop(e); end(); }, { passive: false });
+            d.addEventListener('touchcancel', end);
+            d.addEventListener('mousedown', (e) => {
+                stop(e); start(e.clientX);
+                const mm = (ev) => move(ev.clientX);
+                window.addEventListener('mousemove', mm);
+                window.addEventListener('mouseup', () => { window.removeEventListener('mousemove', mm); end(); }, { once: true });
+            });
+            d.addEventListener('click', (e) => e.stopPropagation());
+        }
         // ホーム画面から開いたかどうか
         if (navigator.standalone || window.matchMedia('(display-mode: standalone)').matches) document.documentElement.classList.add('standalone');
 
@@ -5732,6 +5781,7 @@ function takeOAuthState(state) {
             const v = document.getElementById('imageViewer');
             const modal = document.getElementById('settingsModal');
             const key = currentImageIndex + '|' + currentImages[0];
+            if (currentImages[0] !== dotSet) { dotSet = currentImages[0]; showDots(); }
             if (!n || !v || v.classList.contains('hidden') || imgZoom.scale > 1 || document.hidden || currentImages.length < 2 || (modal && !modal.classList.contains('hidden')) || key !== autoKey) {
                 autoSec = 0; autoKey = key; return;
             }
@@ -6724,6 +6774,7 @@ function takeOAuthState(state) {
         // 全画面のとき: 画面を下へスワイプするにつれて、動画が元のプレイヤーの大きさに縮んでいく。
         // 指を離したとき、十分に縮んでいれば全画面を解除し、足りなければ元の大きさに戻る
         function setupSwipeDownExit() {
+            setupDotScrub();
             const overlay = document.getElementById('touchGestureOverlay');
             if (!overlay) return;
             let sx = 0, sy = 0, st = 0, single = false, mode = '', prog = 0, lastDy = 0;
