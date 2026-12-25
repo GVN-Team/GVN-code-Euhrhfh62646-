@@ -109,7 +109,7 @@ const APP_LAYOUT_HTML = String.raw`
                         </button>
                         
                                                 <button type="button" id="imgFsBtn" onclick="event.stopPropagation(); document.getElementById('fullscreenBtn').click()" class="img-top-btn absolute w-11 h-11 rounded-full bg-black/60 text-white text-xl z-30 border border-white/10 flex items-center justify-center" style="left:12px" aria-label="全画面">⛶</button>
-                        <button type="button" onclick="event.stopPropagation(); setImgAuto()" class="img-top-btn absolute w-11 h-11 rounded-full bg-black/60 text-white text-xl z-30 border border-white/10 flex items-center justify-center" style="left:64px" aria-label="自動送りの設定">⚙</button>
+                        <button type="button" onclick="event.stopPropagation(); setImgAuto()" class="img-top-btn absolute w-11 h-11 rounded-full bg-black/60 text-white text-xl z-30 border border-white/10 flex items-center justify-center" style="left:64px" aria-label="自動送りの設定"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-5 h-5"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
                         <div id="imgAutoMenu" class="img-top-btn absolute hidden z-30 p-2 rounded-xl bg-black/85 border border-white/10 text-white" style="left:12px; margin-top:52px"><div class="text-[11px] mb-1">自動でページを送る</div><div class="flex gap-1"><button type="button" data-sec="0" class="tool-chip" onclick="event.stopPropagation(); setImgAuto(0)">オフ</button><button type="button" data-sec="3" class="tool-chip" onclick="event.stopPropagation(); setImgAuto(3)">3秒</button><button type="button" data-sec="5" class="tool-chip" onclick="event.stopPropagation(); setImgAuto(5)">5秒</button><button type="button" data-sec="10" class="tool-chip" onclick="event.stopPropagation(); setImgAuto(10)">10秒</button></div></div>
 
                         <div id="imageIndicators" class="absolute bottom-4 left-0 right-0 flex justify-center gap-2 z-30"></div>
@@ -5058,11 +5058,11 @@ function takeOAuthState(state) {
             body.fs-on { background: #000 !important; }
             #imageIndicators { left: 50%; right: auto; transform: translateX(-50%); padding: 7px 12px; border-radius: 99px; background: rgba(0,0,0,.7); }
             #imageIndicators:empty { display: none; }
-            #imageIndicators { bottom: 34px; }
-            #videoContainer.fs-active #imageIndicators { bottom: calc(env(safe-area-inset-bottom, 0px) + 56px); }
+            #imageIndicators { bottom: 26px; }
+            #videoContainer.fs-active #imageIndicators { bottom: calc(env(safe-area-inset-bottom, 0px) + 48px); }
             .img-top-btn { top: 12px; }
             #videoContainer.fs-active .img-top-btn { top: max(12px, env(safe-area-inset-top, 0px)); }
-            html.standalone #videoContainer.fs-active #imageIndicators { bottom: calc(env(safe-area-inset-bottom, 0px) + 80px); }
+            html.standalone #videoContainer.fs-active #imageIndicators { bottom: calc(env(safe-area-inset-bottom, 0px) + 72px); }
             html.standalone #videoContainer.fs-active #playerControls { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 36px) !important; }
             #imageIndicators > * { box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
             #videoContainer.fs-active #imageViewer, #videoContainer.fs-active #imageViewer * { touch-action: none !important; overscroll-behavior: none; }
