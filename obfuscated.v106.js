@@ -108,7 +108,9 @@ const APP_LAYOUT_HTML = String.raw`
                             <i data-lucide="chevron-right" class="w-5 h-5 sm:w-6 sm:h-6"></i>
                         </button>
                         
-                                                <div id="imageIndicators" class="absolute bottom-4 left-0 right-0 flex justify-center gap-2 z-30"></div>
+                                                <button type="button" onclick="event.stopPropagation(); document.getElementById('fullscreenBtn').click()" class="absolute top-3 left-3 w-11 h-11 rounded-full bg-black/60 text-white text-xl z-30 border border-white/10" aria-label="全画面">⛶</button>
+
+                        <div id="imageIndicators" class="absolute bottom-4 left-0 right-0 flex justify-center gap-2 z-30"></div>
                         
                                                 <div class="absolute top-4 right-4 bg-black/60 backdrop-blur text-white text-xs font-mono px-3 py-1.5 rounded-full z-30 shadow-lg border border-white/10">
                             <span id="currentImgNum">1</span> / <span id="totalImgNum">1</span>
@@ -5658,14 +5660,17 @@ function takeOAuthState(state) {
             document.getElementById('currentImgNum').textContent = currentImageIndex + 1;
             
             const dots = document.getElementById('imageIndicators').children;
-            for (let i = 0; i < dots.length; i++) {
-                if (i === currentImageIndex) {
-                    dots[i].className = 'h-2 rounded-full bg-brandAccent transition-all duration-300 w-4';
-                } else {
-                    dots[i].className = 'h-2 rounded-full bg-white/50 transition-all duration-300 w-2';
-                }
+            const n = dots.length;
+            const from = Math.max(0, Math.min(currentImageIndex - 2, n - 5));
+            for (let i = 0; i < n; i++) {
+                const k = i - from;
+                let size = 8;
+                if (from > 0 && k < 2) size = k === 0 ? 4 : 6;
+                if (from + 5 < n && k > 2) size = k === 4 ? 4 : 6;
+                dots[i].className = 'rounded-full transition-all duration-300 flex-shrink-0 ' + (i === currentImageIndex ? 'bg-brandAccent' : 'bg-white/50');
+                dots[i].style.cssText = k < 0 || k > 4 ? 'display:none' : 'width:' + size + 'px;height:' + size + 'px;align-self:center';
             }
-            
+
             document.getElementById('prevImgBtn').disabled = currentImageIndex === 0;
             document.getElementById('nextImgBtn').disabled = currentImageIndex === currentImages.length - 1;
         }
@@ -5737,6 +5742,12 @@ function takeOAuthState(state) {
             let mode = null;
             let startDist = 0, startScale = 1;
             let lastX = 0, lastY = 0, moved = false;
+            let tapTimer = 0;
+            const tapPage = (x) => {
+                if (imgZoom.scale > 1) return;
+                const r = viewer.getBoundingClientRect();
+                if (x > r.left + r.width / 2) nextImage(); else prevImage();
+            };
             let lastTap = 0, lastTapX = 0, lastTapY = 0, lastTouchAt = 0;
             const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
 
@@ -5808,13 +5819,23 @@ function takeOAuthState(state) {
                     const now = Date.now();
                     if (now - lastTap < 300 && Math.hypot(t.clientX - lastTapX, t.clientY - lastTapY) < 30) {
                         if (e.cancelable) e.preventDefault();
+                        clearTimeout(tapTimer);
                         toggleImgZoomAt(t.clientX, t.clientY);
                         lastTap = 0;
                     } else {
                         lastTap = now; lastTapX = t.clientX; lastTapY = t.clientY;
+                        const x = t.clientX;
+                        clearTimeout(tapTimer);
+                        tapTimer = setTimeout(() => tapPage(x), 300);
                     }
                 }
                 mode = null;
+            });
+
+            viewer.addEventListener('click', (e) => {
+                if (Date.now() - lastTouchAt < 800 || (e.target.closest && e.target.closest('button'))) return;
+                clearTimeout(tapTimer);
+                if (e.detail === 1) { const x = e.clientX; tapTimer = setTimeout(() => tapPage(x), 300); }
             });
 
             viewer.addEventListener('dblclick', (e) => {
