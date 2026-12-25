@@ -308,6 +308,7 @@ const APP_LAYOUT_HTML = String.raw`
                 </select>
                 <div id="tagChips" class="hidden flex gap-2 overflow-x-auto pb-1 scrollbar-thin"></div>
 
+                <div class="flex justify-end gap-1"><button type="button" onclick="document.getElementById('playlist').dataset.cols=1; try{localStorage.setItem('plCols',1)}catch(e){}" class="px-3 py-1.5 rounded-lg border border-brandBorder text-[11px] text-brandText">1列</button><button type="button" onclick="document.getElementById('playlist').dataset.cols=2; try{localStorage.setItem('plCols',2)}catch(e){}" class="px-3 py-1.5 rounded-lg border border-brandBorder text-[11px] text-brandText">2列</button><button type="button" onclick="document.getElementById('playlist').dataset.cols=3; try{localStorage.setItem('plCols',3)}catch(e){}" class="px-3 py-1.5 rounded-lg border border-brandBorder text-[11px] text-brandText">3列</button></div>
                 <div id="playlist" class="space-y-3"></div>
             </aside>
         </div>
@@ -5044,6 +5045,7 @@ function takeOAuthState(state) {
             #videoContainer.pseudo-fs { position: fixed !important; top: 0; left: 0; right: 0; bottom: 0; width: auto !important; height: auto !important; max-width: none !important; aspect-ratio: auto !important; border-radius: 0 !important; border: 0 !important; z-index: 9999 !important; background: #000 !important; }
             #videoContainer.fs-active #playerControls #volumeBar { width: 128px !important; }
             body.fs-on { background: #000 !important; }
+            #videoContainer.fs-active #imageViewer, #videoContainer.fs-active #imageViewer * { touch-action: none !important; overscroll-behavior: none; }
             body.fs-on header, body.fs-on footer, body.fs-on #mainLayoutGrid > :not(#playerColumn), body.fs-on #playerColumn > :not(#videoContainer) { display: none !important; }
             #pipBtn { display: none !important; }
             #videoContainer.fs-active #pipBtn[data-pip-ok="1"] { display: flex !important; }
@@ -5429,14 +5431,9 @@ function takeOAuthState(state) {
         function formatHashtags(text) {
             if (!text) return "";
             let escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;");
-            const lines = escaped.split('\n');
-            return lines.map(line => {
-                if (/[#＃]/.test(line)) {
-                    const matchedTags = line.match(/([#＃][^\s#＃]+)/g);
-                    if (matchedTags) return `<span class="hashtag-container-gradient cursor-pointer" onclick="filterByTagText('${matchedTags[0].replace(/[#＃]/g,'')}')">${matchedTags.join(' ')}</span>`;
-                }
-                return linkifyTimestamps(line);
-            }).join('<br>');
+            return escaped.split('\n').map(line => linkifyTimestamps(line).replace(/<[^>]*>|&#\d+;|[#＃]([^\s#＃&<]+)/g, (m, tag) =>
+                tag ? `<span class="hashtag-container-gradient cursor-pointer" data-tag="${tag}" onclick="filterByTagText(this.dataset.tag)">${m}</span>` : m
+            )).join('<br>');
         }
 
         function filterByTagText(tagText) {
@@ -5791,6 +5788,8 @@ function takeOAuthState(state) {
                     return;
                 }
                 if (mode === 'swipe' && e.touches.length === 1) {
+                    // 全画面では、指の動きでページ(画面)が上下に動かないように止める
+                    if ((isPseudoFullscreen() || document.fullscreenElement || document.webkitFullscreenElement) && e.cancelable) e.preventDefault();
                     touchEndX = e.touches[0].clientX;
                     if (Math.abs(e.touches[0].clientX - lastX) > 8 || Math.abs(e.touches[0].clientY - lastY) > 8) moved = true;
                 }
@@ -6323,6 +6322,7 @@ function takeOAuthState(state) {
 
         function renderPlaylist() {
             playlistContainer.innerHTML = "";
+            try { playlistContainer.dataset.cols = localStorage.getItem('plCols') || 1; } catch (e) {}
             updateMonthOptions();
             updateTagChips();
             maybeSignThumbnails();
