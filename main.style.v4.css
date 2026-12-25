@@ -185,3 +185,10 @@
             animation-duration: 0.8s !important;
             animation-iteration-count: infinite !important;
         }
+
+#playlist[data-cols="2"], #playlist[data-cols="3"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-content: start; }
+#playlist[data-cols="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+#playlist[data-cols="2"] > *, #playlist[data-cols="3"] > * { margin: 0; }
+#playlist[data-cols="2"] > :not(.group), #playlist[data-cols="3"] > :not(.group) { grid-column: 1 / -1; }
+#playlist[data-cols="2"] > .group, #playlist[data-cols="3"] > .group { flex-direction: column; gap: 6px; padding: 6px; min-width: 0; }
+#playlist[data-cols="2"] > .group > :first-child, #playlist[data-cols="3"] > .group > :first-child { width: 100%; height: auto; aspect-ratio: 16 / 9; }
