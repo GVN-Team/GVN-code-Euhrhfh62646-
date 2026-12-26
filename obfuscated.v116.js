@@ -4425,6 +4425,22 @@ function takeOAuthState(state) {
         let downloadCfgReady = null;
         let currentPlayUrl = '';
         const signedMedia = new Map();
+        // 期限内の期限付きURLは端末に保存して使い回す(同じURLなら、端末のキャッシュが効きやすい)
+        const SIGNED_KEY = 'signedMediaCache';
+        let signedSaveTimer = 0;
+        try {
+            JSON.parse(localStorage.getItem(SIGNED_KEY) || '[]').forEach(([u, h]) => { if (h.exp > Date.now() + 10 * 60000) signedMedia.set(u, h); });
+        } catch (e) {}
+        const setSigned = signedMedia.set.bind(signedMedia), clearSigned = signedMedia.clear.bind(signedMedia);
+        signedMedia.set = (u, h) => {
+            setSigned(u, h);
+            clearTimeout(signedSaveTimer);
+            signedSaveTimer = setTimeout(() => {
+                try { localStorage.setItem(SIGNED_KEY, JSON.stringify([...signedMedia].filter(([, x]) => Number.isFinite(x.exp) && x.exp > Date.now()).slice(-600))); } catch (e) {}
+            }, 500);
+            return signedMedia;
+        };
+        signedMedia.clear = () => { clearTimeout(signedSaveTimer); clearSigned(); try { localStorage.removeItem(SIGNED_KEY); } catch (e) {} };
         let thumbSigning = false;
         let thumbFailAt = 0;
 
@@ -5661,8 +5677,7 @@ function takeOAuthState(state) {
             
             images.forEach((src, idx) => {
                 const img = document.createElement('img');
-                img.onload = img.onerror = updateImageSpinner;
-                img.src = mediaUrl(src);
+                img.dataset.src = mediaUrl(src);
                 img.className = 'w-full h-full object-contain flex-shrink-0 select-none';
                 img.ondragstart = () => false;
                 track.appendChild(img);
@@ -5674,6 +5689,28 @@ function takeOAuthState(state) {
             
             updateImageViewer();
             updateImageSpinner();
+            loadImagesInOrder(track);
+        }
+
+        function startImage(img, priority) {
+            if (!img || !img.dataset.src) return Promise.resolve();
+            return new Promise((resolve) => {
+                img.onload = img.onerror = () => { updateImageSpinner(); resolve(); };
+                img.fetchPriority = priority;
+                img.src = img.dataset.src;
+                delete img.dataset.src;
+            });
+        }
+
+        // 今のページと次の2枚を先に読み、残りは3枚ずつ順番に裏で全部読む
+        async function loadImagesInOrder(track) {
+            const imgs = Array.from(track.children);
+            await Promise.all(imgs.slice(0, 3).map((img) => startImage(img, 'high')));
+            let next = 3;
+            const worker = async () => {
+                while (next < imgs.length && imgs[next].parentNode === track) await startImage(imgs[next++], 'low');
+            };
+            await Promise.all([worker(), worker(), worker()]);
         }
 
         function updateImageSpinner() {
@@ -5686,10 +5723,13 @@ function takeOAuthState(state) {
                 spin.setAttribute('aria-label', '読み込み中');
                 viewer.appendChild(spin);
             }
-            spin.style.display = img && !img.complete ? 'block' : 'none';
+            spin.style.display = img && (img.dataset.src || !img.complete) ? 'block' : 'none';
         }
 
         function updateImageViewer() {
+            // 飛んだ先のページは、順番を待たずにすぐ読む
+            const pages = document.getElementById('imageTrack').children;
+            [0, 1, -1].forEach((k) => startImage(pages[currentImageIndex + k], 'high'));
             updateImageSpinner();
             resetImgZoom();
             const track = document.getElementById('imageTrack');
