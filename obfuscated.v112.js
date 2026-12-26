@@ -5058,6 +5058,7 @@ function takeOAuthState(state) {
             body.fs-on { background: #000 !important; }
             #imageIndicators { left: 50%; right: auto; transform: translateX(-50%); padding: 7px 12px; border-radius: 99px; background: rgba(0,0,0,.7); }
             #imageIndicators:empty { display: none; }
+            #prevImgBtn, #nextImgBtn { display: none !important; }
             #imageIndicators { transition: opacity .25s; min-height: 34px; min-width: 96px; align-items: center; touch-action: none; cursor: ew-resize; }
             #imageIndicators { bottom: 16px; }
             #videoContainer.fs-active #imageIndicators { bottom: calc(env(safe-area-inset-bottom, 0px) + 48px); }
@@ -5775,6 +5776,7 @@ function takeOAuthState(state) {
 
         // 画像の自動送り(手で切り替えたら数え直し。拡大中・設定中・裏画面では止める)
         let autoSec = 0, autoKey = '';
+        let imgDragging = false;
         setInterval(() => {
             let n = 0;
             try { n = Number(localStorage.getItem('imgAuto')) || 0; } catch (e) {}
@@ -5782,7 +5784,7 @@ function takeOAuthState(state) {
             const modal = document.getElementById('settingsModal');
             const key = currentImageIndex + '|' + currentImages[0];
             if (currentImages[0] !== dotSet) { dotSet = currentImages[0]; showDots(); }
-            if (!n || !v || v.classList.contains('hidden') || imgZoom.scale > 1 || document.hidden || currentImages.length < 2 || (modal && !modal.classList.contains('hidden')) || key !== autoKey) {
+            if (!n || imgDragging || !v || v.classList.contains('hidden') || imgZoom.scale > 1 || document.hidden || currentImages.length < 2 || (modal && !modal.classList.contains('hidden')) || key !== autoKey) {
                 autoSec = 0; autoKey = key; return;
             }
             if (++autoSec >= n) {
@@ -5897,6 +5899,30 @@ function takeOAuthState(state) {
                     if (Math.abs(e.touches[0].clientX - lastX) > 8 || Math.abs(e.touches[0].clientY - lastY) > 8) moved = true;
                 }
             }, { passive: false });
+
+            // 指で引いている間も、隣のページを一緒に動かして見せる
+            const track = document.getElementById('imageTrack');
+            let axis = null;
+            const snapBack = () => {
+                if (axis !== 'x') { axis = null; return; }
+                axis = null; imgDragging = false;
+                track.style.transition = '';
+                track.style.transform = `translateX(-${currentImageIndex * 100}%)`;
+            };
+            viewer.addEventListener('touchstart', snapBack, { passive: true });
+            viewer.addEventListener('touchmove', (e) => {
+                if (mode !== 'swipe' || e.touches.length !== 1 || imgZoom.scale > 1) return;
+                const dx = e.touches[0].clientX - lastX, dy = e.touches[0].clientY - lastY;
+                if (!axis && Math.max(Math.abs(dx), Math.abs(dy)) > 8) axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+                if (axis !== 'x') return;
+                if (e.cancelable) e.preventDefault();
+                imgDragging = true;
+                const edge = (dx > 0 && currentImageIndex === 0) || (dx < 0 && currentImageIndex === currentImages.length - 1);
+                track.style.transition = 'none';
+                track.style.transform = `translateX(calc(-${currentImageIndex * 100}% + ${edge ? dx / 3 : dx}px))`;
+            }, { passive: false });
+            viewer.addEventListener('touchcancel', snapBack);
+            viewer.addEventListener('touchend', snapBack); // 下のページ送りより先に実行する
 
             viewer.addEventListener('touchend', (e) => {
                 if (mode === 'pinch') {
