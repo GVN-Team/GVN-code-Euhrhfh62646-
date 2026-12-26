@@ -4440,7 +4440,7 @@ function takeOAuthState(state) {
             }, 500);
             return signedMedia;
         };
-        signedMedia.clear = () => { clearTimeout(signedSaveTimer); clearSigned(); try { localStorage.removeItem(SIGNED_KEY); } catch (e) {} };
+        signedMedia.clear = () => { clearTimeout(signedSaveTimer); clearSigned(); try { localStorage.removeItem(SIGNED_KEY); } catch (e) {} if (window.caches) caches.delete('media-cache-v1').catch(() => {}); };
         let thumbSigning = false;
         let thumbFailAt = 0;
         let thumbRetries = 0;
@@ -5681,12 +5681,14 @@ function takeOAuthState(state) {
             const indicators = document.getElementById('imageIndicators');
             document.getElementById('totalImgNum').textContent = images.length;
             
+            track.querySelectorAll('img').forEach((i) => { if (i.src.startsWith('blob:')) URL.revokeObjectURL(i.src); });
             track.innerHTML = '';
             indicators.innerHTML = '';
             
             images.forEach((src, idx) => {
                 const img = document.createElement('img');
                 img.dataset.src = mediaUrl(src);
+                img.dataset.key = src;
                 img.className = 'w-full h-full object-contain flex-shrink-0 select-none';
                 img.ondragstart = () => false;
                 track.appendChild(img);
@@ -5703,12 +5705,32 @@ function takeOAuthState(state) {
 
         function startImage(img, priority) {
             if (!img || !img.dataset.src) return Promise.resolve();
+            const url = img.dataset.src;
+            delete img.dataset.src;
+            img.dataset.loading = '1';
             return new Promise((resolve) => {
-                img.onload = img.onerror = () => { updateImageSpinner(); resolve(); };
-                img.fetchPriority = priority;
-                img.src = img.dataset.src;
-                delete img.dataset.src;
+                img.onload = img.onerror = () => { delete img.dataset.loading; updateImageSpinner(); resolve(); };
+                cachedImage(img.dataset.key, url, priority).then((src) => { img.src = src; });
             });
+        }
+
+        // 期限付きURLの画像は、元のURLを目印に端末へ保存する(URLが変わっても、2回目からは通信なしで出る)
+        const MEDIA_CACHE = 'media-cache-v1';
+        async function cachedImage(key, url, priority) {
+            if (!window.caches || url === key) return url; // 公開の画像は、ブラウザのキャッシュに任せる
+            try {
+                const cache = await caches.open(MEDIA_CACHE);
+                let res = await cache.match(key);
+                if (!res) {
+                    res = await fetch(url, { mode: 'cors', priority });
+                    if (!res.ok) return url;
+                    cache.put(key, res.clone())
+                        .then(() => cache.keys())
+                        .then((all) => Promise.all(all.slice(0, Math.max(0, all.length - 300)).map((k) => cache.delete(k))))
+                        .catch(() => {});
+                }
+                return URL.createObjectURL(await res.blob());
+            } catch (e) { return url; }
         }
 
         // 今のページと次の2枚を先に読み、残りは3枚ずつ順番に裏で全部読む
@@ -5732,7 +5754,7 @@ function takeOAuthState(state) {
                 spin.setAttribute('aria-label', '読み込み中');
                 viewer.appendChild(spin);
             }
-            spin.style.display = img && (img.dataset.src || !img.complete) ? 'block' : 'none';
+            spin.style.display = img && (img.dataset.src || img.dataset.loading || !img.complete) ? 'block' : 'none';
         }
 
         function updateImageViewer() {
