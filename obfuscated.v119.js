@@ -5046,6 +5046,27 @@ function takeOAuthState(state) {
         let linkSeekTimer = null;
         let linkSeekToasted = false;
 
+        // 通知を押して開いたとき: 控えてある行き先(追加された作品)へ移動する
+        async function openFromPush() {
+            try {
+                const box = await caches.open('push-open');
+                const res = await box.match('/__push_open');
+                if (!res) return;
+                await box.delete('/__push_open');
+                const { url, at } = await res.json();
+                const to = new URL(url);
+                const v = to.searchParams.get('v');
+                if (Date.now() - at > 2 * 60000 || !v || to.origin !== location.origin) return;
+                if (new URLSearchParams(location.search).get('v') !== v) location.replace(to.href);
+            } catch (e) {}
+        }
+        if (window.caches) {
+            openFromPush();
+            document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(openFromPush, 300); });
+            window.addEventListener('focus', () => setTimeout(openFromPush, 300));
+            if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', openFromPush);
+        }
+
         function capturePendingLink() {
             try {
                 const params = new URLSearchParams(window.location.search);
