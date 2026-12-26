@@ -5058,6 +5058,8 @@ function takeOAuthState(state) {
             body.fs-on { background: #000 !important; }
             #imageIndicators { left: 50%; right: auto; transform: translateX(-50%); padding: 7px 12px; border-radius: 99px; background: rgba(0,0,0,.7); }
             #imageIndicators:empty { display: none; }
+            #imageSpinner { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; border: 4px solid rgba(255,255,255,.2); border-top-color: var(--grad-start, #2fe8c8); animation: imgSpin .8s linear infinite; pointer-events: none; z-index: 20; }
+            @keyframes imgSpin { to { transform: rotate(360deg); } }
             #prevImgBtn, #nextImgBtn { display: none !important; }
             #imageIndicators { transition: opacity .25s; min-height: 34px; min-width: 96px; align-items: center; touch-action: none; cursor: ew-resize; }
             #imageIndicators { bottom: 16px; }
@@ -5659,6 +5661,7 @@ function takeOAuthState(state) {
             
             images.forEach((src, idx) => {
                 const img = document.createElement('img');
+                img.onload = img.onerror = updateImageSpinner;
                 img.src = mediaUrl(src);
                 img.className = 'w-full h-full object-contain flex-shrink-0 select-none';
                 img.ondragstart = () => false;
@@ -5670,9 +5673,24 @@ function takeOAuthState(state) {
             });
             
             updateImageViewer();
+            updateImageSpinner();
+        }
+
+        function updateImageSpinner() {
+            const viewer = document.getElementById('imageViewer');
+            const img = document.getElementById('imageTrack').children[currentImageIndex];
+            let spin = document.getElementById('imageSpinner');
+            if (!spin) {
+                spin = document.createElement('div');
+                spin.id = 'imageSpinner';
+                spin.setAttribute('aria-label', '読み込み中');
+                viewer.appendChild(spin);
+            }
+            spin.style.display = img && !img.complete ? 'block' : 'none';
         }
 
         function updateImageViewer() {
+            updateImageSpinner();
             resetImgZoom();
             const track = document.getElementById('imageTrack');
             track.style.transform = `translateX(-${currentImageIndex * 100}%)`;
