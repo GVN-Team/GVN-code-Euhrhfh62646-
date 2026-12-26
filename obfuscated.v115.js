@@ -6303,6 +6303,70 @@ function takeOAuthState(state) {
             return allowed;
         }
 
+        // 圧縮なしのZIPを作る(画像はもともと圧縮されているので、まとめるだけ)
+        async function makeZip(files) {
+            const table = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+            const parts = [], central = [];
+            const header = (size, fields) => {
+                const v = new DataView(new ArrayBuffer(size));
+                let o = 0;
+                fields.forEach(([n, len]) => { if (len === 2) v.setUint16(o, n, true); else v.setUint32(o, n, true); o += len; });
+                return v.buffer;
+            };
+            let offset = 0, cdSize = 0;
+            for (const f of files) {
+                const name = new TextEncoder().encode(f.name);
+                const data = new Uint8Array(await f.blob.arrayBuffer());
+                let c = 0xffffffff;
+                for (let i = 0; i < data.length; i++) c = table[(c ^ data[i]) & 255] ^ (c >>> 8);
+                const crc = (c ^ 0xffffffff) >>> 0;
+                const common = [[20, 2], [0x800, 2], [0, 2], [0, 2], [0x21, 2], [crc, 4], [data.length, 4], [data.length, 4], [name.length, 2], [0, 2]];
+                parts.push(header(30, [[0x04034b50, 4], ...common]), name, data);
+                central.push(header(46, [[0x02014b50, 4], [20, 2], ...common, [0, 2], [0, 2], [0, 2], [0, 4], [offset, 4]]), name);
+                offset += 30 + name.length + data.length;
+                cdSize += 46 + name.length;
+            }
+            const end = header(22, [[0x06054b50, 4], [0, 2], [0, 2], [files.length, 2], [files.length, 2], [cdSize, 4], [offset, 4], [0, 2]]);
+            return new Blob([...parts, ...central, end], { type: 'application/zip' });
+        }
+
+        // 作品の画像をすべて、登録した順の番号を付けてZIPで保存する
+        async function downloadImagesZip(v, urls) {
+            const btn = document.getElementById('downloadBtn');
+            const txt = document.getElementById('downloadBtnText');
+            const label = txt.textContent;
+            btn.disabled = true;
+            try {
+                let list = urls;
+                if (gateOn()) {
+                    list = [];
+                    for (let i = 0; i < urls.length; i += 20) list.push(...(await signMediaUrls(urls.slice(i, i + 20), 'download')).urls);
+                }
+                const files = [];
+                const width = Math.max(2, String(list.length).length);
+                for (let i = 0; i < list.length; i++) {
+                    txt.textContent = `${i + 1} / ${list.length}`;
+                    const res = await fetch(list[i]);
+                    if (!res.ok) throw new Error(`${i + 1}枚目が取得できません(HTTP ${res.status})`);
+                    const blob = await stampImageBlob(await res.blob());
+                    const ext = ({ 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' })[blob.type] || 'jpg';
+                    files.push({ name: String(i + 1).padStart(width, '0') + '.' + ext, blob });
+                }
+                const url = URL.createObjectURL(await makeZip(files));
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = (String(v.title || 'images').replace(/[\\/:*?"<>|]/g, '_').trim().slice(0, 60) || 'images') + '.zip';
+                document.body.appendChild(a); a.click(); a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 60000);
+                showToast('ZIPで保存しました', 'download');
+            } catch (e) {
+                showToast('ダウンロードに失敗しました: ' + e.message, 'system');
+            } finally {
+                btn.disabled = false;
+                txt.textContent = label;
+            }
+        }
+
         async function downloadMedia() {
             if (!featureOn('download')) return;
             const v = videos.find(item => item.id === activeId);
@@ -6334,7 +6398,9 @@ function takeOAuthState(state) {
             if (gateTxt) gateTxt.textContent = gateLabel || 'ダウンロード';
             if (!permitted) return;
 
-            if (v.type === 'image' || v.images) {
+            if ((v.type === 'image' || v.images) && currentImages.length > 1) {
+                await downloadImagesZip(v, currentImages.slice());
+            } else if (v.type === 'image' || v.images) {
                 const imgUrl = signedDl || currentImages[currentImageIndex];
                 try {
                     const res = await fetch(imgUrl);
