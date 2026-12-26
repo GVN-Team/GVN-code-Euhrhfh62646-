@@ -4443,6 +4443,7 @@ function takeOAuthState(state) {
         signedMedia.clear = () => { clearTimeout(signedSaveTimer); clearSigned(); try { localStorage.removeItem(SIGNED_KEY); } catch (e) {} };
         let thumbSigning = false;
         let thumbFailAt = 0;
+        let thumbRetries = 0;
 
         async function refreshDownloadCfg(force) {
             if (!force && downloadCfgSettled && Date.now() - downloadCfgAt < 5 * 60000) return downloadCfg;
@@ -4522,6 +4523,11 @@ function takeOAuthState(state) {
         }
 
         function maybeSignThumbnails() {
+            // 設定がまだなら先に読む(読み終わると renderPlaylist からもう一度呼ばれる)
+            if (!downloadCfg && !downloadCfgSettled) {
+                if (!downloadCfgReady) downloadCfgReady = refreshDownloadCfg(false);
+                return;
+            }
             if (!gateOn() || thumbSigning || Date.now() - thumbFailAt < 60000) return;
             const need = [];
             videos.forEach(v => {
@@ -4535,7 +4541,10 @@ function takeOAuthState(state) {
             signMediaUrls(urls, 'play').then(json => {
                 json.urls.forEach((u, i) => signedMedia.set(urls[i], { url: u, exp: json.signed[i] ? json.expiresAt : Infinity }));
                 renderPlaylist();
-            }).catch(() => { thumbFailAt = Date.now(); }).finally(() => { thumbSigning = false; });
+            }).catch(() => {
+                thumbFailAt = Date.now();
+                if (thumbRetries++ < 5) setTimeout(() => { thumbFailAt = 0; maybeSignThumbnails(); }, 5000);
+            }).finally(() => { thumbSigning = false; });
         }
 
         async function loadGatedImages(v) {
