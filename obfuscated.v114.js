@@ -5058,7 +5058,7 @@ function takeOAuthState(state) {
             body.fs-on { background: #000 !important; }
             #imageIndicators { left: 50%; right: auto; transform: translateX(-50%); padding: 7px 12px; border-radius: 99px; background: rgba(0,0,0,.7); }
             #imageIndicators:empty { display: none; }
-            #imageSpinner { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; border: 4px solid rgba(255,255,255,.2); border-top-color: var(--grad-start, #2fe8c8); animation: imgSpin .8s linear infinite; pointer-events: none; z-index: 20; }
+            #imageSpinner { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: conic-gradient(transparent 0deg, var(--accent, #ea580c) 45deg, transparent 90deg, transparent 360deg), conic-gradient(rgba(255,255,255,.14) 0 100%); -webkit-mask: radial-gradient(closest-side, transparent 79%, #000 82%); mask: radial-gradient(closest-side, transparent 79%, #000 82%); animation: imgSpin .8s linear infinite; pointer-events: none; z-index: 20; }
             @keyframes imgSpin { to { transform: rotate(360deg); } }
             #prevImgBtn, #nextImgBtn { display: none !important; }
             #imageIndicators { transition: opacity .25s; min-height: 34px; min-width: 96px; align-items: center; touch-action: none; cursor: ew-resize; }
@@ -5777,9 +5777,23 @@ function takeOAuthState(state) {
             };
             const end = () => { dotBusy = false; showDots(); };
             const stop = (e) => { e.stopPropagation(); if (e.cancelable) e.preventDefault(); };
-            d.addEventListener('touchstart', (e) => { stop(e); start(e.touches[0].clientX); }, { passive: false });
-            d.addEventListener('touchmove', (e) => { stop(e); move(e.touches[0].clientX); }, { passive: false });
-            d.addEventListener('touchend', (e) => { stop(e); end(); }, { passive: false });
+            // 二本指(拡大)のときはページを動かさず、なぞり始めたページに戻す
+            const cancelScrub = () => {
+                if (!dotBusy) return;
+                if (currentImageIndex !== from) { currentImageIndex = from; updateImageViewer(); }
+                end();
+            };
+            v.addEventListener('touchstart', (e) => { if (e.touches.length > 1) cancelScrub(); }, { passive: true, capture: true });
+            d.addEventListener('touchstart', (e) => {
+                if (e.touches.length > 1) return; // 拡大の操作は画像側に任せる
+                stop(e); start(e.touches[0].clientX);
+            }, { passive: false });
+            d.addEventListener('touchmove', (e) => {
+                if (e.touches.length > 1) { cancelScrub(); return; }
+                if (!dotBusy) return;
+                stop(e); move(e.touches[0].clientX);
+            }, { passive: false });
+            d.addEventListener('touchend', (e) => { if (dotBusy) { stop(e); end(); } }, { passive: false });
             d.addEventListener('touchcancel', end);
             d.addEventListener('mousedown', (e) => {
                 stop(e); start(e.clientX);
