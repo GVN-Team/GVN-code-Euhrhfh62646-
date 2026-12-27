@@ -4417,7 +4417,7 @@ function takeOAuthState(state) {
         let activeBlobUrl = null;
         let blobAbort = null;
         // ダウンロード権限のない人は、動画を端末内(blob:)に読み込んでから再生する。これより大きい動画は通常再生(0で無効)
-        const BLOB_PLAY_MAX_MB = (typeof window.BLOB_PLAY_MAX_MB === 'number') ? window.BLOB_PLAY_MAX_MB : 300;
+        const BLOB_PLAY_MAX_MB = (typeof window.BLOB_PLAY_MAX_MB === 'number') ? window.BLOB_PLAY_MAX_MB : 0;
         function allowedKey() { return String(currentUserDiscordId || getStoredData('session_discord_id', '') || currentUser || ''); }
         function cachedAllowed() { return allowedCache.key === allowedKey() ? allowedCache.v : null; }
         let downloadCfgAt = 0;
