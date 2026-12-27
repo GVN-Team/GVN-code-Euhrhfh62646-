@@ -926,7 +926,7 @@ const APP_LAYOUT_HTML = String.raw`
 // ブックマーク・ホーム画面・タブ用のアイコンを全サイト共通で設定する(各サイトのindex.htmlに書かなくてよい)
 (function ensureSiteIcons() {
     try {
-        const base = 'https://pub-79a6c6cc78c146739a6140aee2f59bc2.r2.dev/Image/';
+        const base = 'https://pub-40f6c9fe79c641f888beceae914fdf2c.r2.dev/';
         const head = document.head;
         head.querySelectorAll('link[rel="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"], link[rel="apple-touch-icon-precomposed"]').forEach((l) => l.remove());
         const add = (attrs) => {
@@ -934,9 +934,9 @@ const APP_LAYOUT_HTML = String.raw`
             Object.keys(attrs).forEach((k) => l.setAttribute(k, attrs[k]));
             head.appendChild(l);
         };
-        add({ rel: 'apple-touch-icon', href: base + 'apple-touch-icon_a0d5f87d.png' });
-        add({ rel: 'icon', href: base + 'favicon_6f31e306.ico', sizes: 'any' });
-        add({ rel: 'icon', type: 'image/png', sizes: '192x192', href: base + 'icon-192_64a98007.png' });
+        add({ rel: 'apple-touch-icon', href: base + 'apple-touch-icon.png' });
+        add({ rel: 'icon', href: base + 'favicon.ico', sizes: 'any' });
+        add({ rel: 'icon', type: 'image/png', sizes: '192x192', href: base + 'icon-192.png' });
     } catch (e) {}
 })();
 
@@ -2943,8 +2943,8 @@ function takeOAuthState(state) {
                 navigator.mediaSession.metadata = new MediaMetadata({
                     title: document.title,
                     artwork: [
-                        { src: 'https://pub-79a6c6cc78c146739a6140aee2f59bc2.r2.dev/Image/apple-touch-icon_a0d5f87d.png', sizes: '180x180', type: 'image/png' },
-                        { src: 'https://pub-79a6c6cc78c146739a6140aee2f59bc2.r2.dev/Image/artwork-512_9c88b02a.png', sizes: '512x512', type: 'image/png' }
+                        { src: 'https://pub-40f6c9fe79c641f888beceae914fdf2c.r2.dev/apple-touch-icon.png', sizes: '180x180', type: 'image/png' },
+                        { src: 'https://pub-40f6c9fe79c641f888beceae914fdf2c.r2.dev/icon-512.png', sizes: '512x512', type: 'image/png' }
                     ]
                 });
             } catch (e) {}
