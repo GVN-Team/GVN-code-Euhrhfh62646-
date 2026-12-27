@@ -4639,7 +4639,8 @@ function takeOAuthState(state) {
                 const url = await resolvePlayUrl(v, true);
                 if (activeId !== v.id) return;
                 currentPlayUrl = url;
-                playerSrc.src = url;
+                player.preload = 'auto';
+                playerSrc.src = url + '#t=0.001'; // 再生前に最初の1コマを読み込む(iPhone)
                 player.load();
                 player.addEventListener('loadedmetadata', function once() {
                     player.removeEventListener('loadedmetadata', once);
@@ -4660,7 +4661,8 @@ function takeOAuthState(state) {
             const apply = (url) => {
                 if (activeId !== v.id) return;
                 currentPlayUrl = url;
-                playerSrc.src = url;
+                player.preload = 'auto';
+                playerSrc.src = url + '#t=0.001'; // 再生前に最初の1コマを読み込む(iPhone)
                 player.load();
                 try { performance.clearResourceTimings(); } catch (e) {}
             };
@@ -4707,7 +4709,7 @@ function takeOAuthState(state) {
             }
             if (!gateOn()) {
                 if (needBlob()) { deferred(async () => v.url); return; }
-                currentPlayUrl = v.url; playerSrc.src = v.url; player.load();
+                currentPlayUrl = v.url; player.preload = 'auto'; playerSrc.src = v.url + '#t=0.001'; player.load();
                 return;
             }
             deferred(() => resolvePlayUrl(v));
@@ -6763,11 +6765,13 @@ function takeOAuthState(state) {
             document.addEventListener('webkitfullscreenchange', updateFullscreenUI);
             updateFullscreenUI();
 
+            let seekDragging = false;
             player.addEventListener("timeupdate", () => {
                 if (isNaN(player.duration)) return;
-                const pct = (player.currentTime / player.duration) * 100;
-                updateSeekBarUI(pct);
-                currentTimeText.textContent = formatTime(player.currentTime);
+                if (!seekDragging) {
+                    updateSeekBarUI((player.currentTime / player.duration) * 100);
+                    currentTimeText.textContent = formatTime(player.currentTime);
+                }
                 durationText.textContent = formatTime(player.duration);
 
                 if (currentUser && activeId) {
@@ -6808,11 +6812,30 @@ function takeOAuthState(state) {
                 lucide.createIcons();
             });
 
+            // なぞっている間は表示だけ変えて、指を離したときに1回だけ移動する(読み込みながら再生では、動かすたびに移動すると固まる)
             seekBar.addEventListener("input", (e) => {
                 if (isNaN(player.duration)) return;
+                seekDragging = true;
                 const val = parseFloat(e.target.value);
-                player.currentTime = (val / 100) * player.duration;
+                currentTimeText.textContent = formatTime((val / 100) * player.duration);
                 updateSeekBarUI(val);
+            });
+            seekBar.addEventListener("change", (e) => {
+                seekDragging = false;
+                if (isNaN(player.duration)) return;
+                player.currentTime = (parseFloat(e.target.value) / 100) * player.duration;
+            });
+            seekBar.addEventListener("touchcancel", () => { seekDragging = false; });
+
+            // 動画が切り替わった瞬間に、時間の表示を戻す(長さは読めたらすぐ出る)
+            player.addEventListener("emptied", () => {
+                seekDragging = false;
+                currentTimeText.textContent = '00:00';
+                durationText.textContent = '--:--';
+                updateSeekBarUI(0);
+            });
+            player.addEventListener("durationchange", () => {
+                if (Number.isFinite(player.duration)) durationText.textContent = formatTime(player.duration);
             });
 
             volumeBar.addEventListener("input", (e) => {
