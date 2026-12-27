@@ -4640,7 +4640,7 @@ function takeOAuthState(state) {
                 if (activeId !== v.id) return;
                 currentPlayUrl = url;
                 player.preload = 'auto';
-                playerSrc.src = url + '#t=0.001'; // 再生前に最初の1コマを読み込む(iPhone)
+                playerSrc.src = startFrame(url); // サムネがない動画は、再生前に最初の1コマを出す
                 player.load();
                 player.addEventListener('loadedmetadata', function once() {
                     player.removeEventListener('loadedmetadata', once);
@@ -4662,7 +4662,7 @@ function takeOAuthState(state) {
                 if (activeId !== v.id) return;
                 currentPlayUrl = url;
                 player.preload = 'auto';
-                playerSrc.src = url + '#t=0.001'; // 再生前に最初の1コマを読み込む(iPhone)
+                playerSrc.src = startFrame(url); // サムネがない動画は、再生前に最初の1コマを出す
                 player.load();
                 try { performance.clearResourceTimings(); } catch (e) {}
             };
@@ -4709,7 +4709,7 @@ function takeOAuthState(state) {
             }
             if (!gateOn()) {
                 if (needBlob()) { deferred(async () => v.url); return; }
-                currentPlayUrl = v.url; player.preload = 'auto'; playerSrc.src = v.url + '#t=0.001'; player.load();
+                currentPlayUrl = v.url; player.preload = 'auto'; playerSrc.src = startFrame(v.url); player.load();
                 return;
             }
             deferred(() => resolvePlayUrl(v));
@@ -5609,6 +5609,22 @@ function takeOAuthState(state) {
             setTimeout(() => wrap.remove(), 4500);
         }
 
+        // サムネがあるときは、そのまま出し続ける(#t を付けると、サムネが最初の1コマに置き換わる)
+        function startFrame(url) {
+            return player.getAttribute('poster') ? url : url + '#t=0.001';
+        }
+
+        // 非公開のバケットのサムネは、期限付きURLをもらってから出し直す
+        async function showPoster(v) {
+            if (!v.thumbnail) return;
+            try {
+                if (!downloadCfg && !downloadCfgSettled) await (downloadCfgReady || (downloadCfgReady = refreshDownloadCfg(false)));
+                if (!gateOn()) return;
+                await ensureSigned([v.thumbnail]);
+                if (activeId === v.id) player.poster = mediaUrl(v.thumbnail);
+            } catch (e) { console.warn(e); }
+        }
+
         function loadMedia(id) {
             const v = videos.find(item => item.id === id);
             if (!v) {
@@ -5653,6 +5669,7 @@ function takeOAuthState(state) {
 
                 currentPlayUrl = v.url;
                 player.poster = mediaUrl(v.thumbnail);
+                showPoster(v);
                 attachVideoSource(v, appConfig.autoPlay);
                 
                 player.playbackRate = appConfig.playbackRate;
