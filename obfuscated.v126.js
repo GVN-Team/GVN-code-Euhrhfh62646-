@@ -3029,7 +3029,8 @@ function takeOAuthState(state) {
                 .filter(x => x.score > 0)
                 .sort((a, b) => b.score - a.score || new Date(b.v.date) - new Date(a.v.date))
                 .slice(0, 8);
-            const sig = cur.id + ':' + items.map(x => x.v.id).join(',');
+            // サムネのURLも目印に含める(期限付きURLが届いたら作り直す)
+            const sig = cur.id + ':' + items.map(x => x.v.id + '|' + (mediaUrl(x.v.thumbnail) || '')).join(',');
             if (list.dataset.sig === sig) return;
             list.dataset.sig = sig;
             list.innerHTML = '';
