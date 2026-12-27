@@ -137,7 +137,7 @@ const APP_LAYOUT_HTML = String.raw`
                                         <div id="playerControls" class="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/95 via-black/50 to-transparent p-3 sm:p-5 transition-opacity duration-300 flex flex-col gap-2.5 sm:gap-3 z-30 opacity-100">
                         <div class="flex items-center gap-2 sm:gap-3">
                             <span id="currentTime" class="text-xs text-brandMuted font-mono w-10 text-right select-none">00:00</span>
-                            <input type="range" id="seekBar" class="w-full" value="0" max="100">
+                            <input type="range" id="seekBar" class="w-full" value="0" max="100" step="any" style="touch-action:none">
                             <span id="duration" class="text-xs text-brandMuted font-mono w-10 select-none">00:00</span>
                         </div>
                         
@@ -4455,6 +4455,10 @@ function takeOAuthState(state) {
             return downloadCfg;
         }
 
+        // 読めなかった画像は「?」を出さずに隠す(期限付きURLで読めたら出る)
+        document.addEventListener('error', (e) => { if (e.target && e.target.tagName === 'IMG') e.target.style.visibility = 'hidden'; }, true);
+        document.addEventListener('load', (e) => { if (e.target && e.target.tagName === 'IMG') e.target.style.visibility = ''; }, true);
+
         function gateOn() {
             return !!(downloadCfg && downloadCfg.gate === true && String(AUTH_SERVER_URL || '').trim());
         }
@@ -6846,6 +6850,19 @@ function takeOAuthState(state) {
                 if (isNaN(player.duration)) return;
                 player.currentTime = (parseFloat(e.target.value) / 100) * player.duration;
             });
+            // 指の位置がそのまま再生位置になる(つまみを掴まなくても、タップ・ゆっくりなぞるでも移動)
+            const seekTo = (e) => {
+                e.preventDefault(); e.stopPropagation();
+                const r = seekBar.getBoundingClientRect();
+                seekBar.value = Math.max(0, Math.min(100, (e.touches[0].clientX - r.left) / r.width * 100));
+                seekBar.dispatchEvent(new Event('input'));
+            };
+            // バーが細くても押せるように、上下の余白ごと反応させる
+            seekBar.style.padding = '12px 0';
+            seekBar.style.margin = '-12px 0';
+            seekBar.addEventListener("touchstart", seekTo, { passive: false });
+            seekBar.addEventListener("touchmove", seekTo, { passive: false });
+            seekBar.addEventListener("touchend", (e) => { e.preventDefault(); e.stopPropagation(); seekBar.dispatchEvent(new Event('change')); }, { passive: false });
             seekBar.addEventListener("touchcancel", () => { seekDragging = false; });
 
             // 動画が切り替わった瞬間に、時間の表示を戻す(長さは読めたらすぐ出る)
