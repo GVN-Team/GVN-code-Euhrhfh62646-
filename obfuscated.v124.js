@@ -4572,7 +4572,7 @@ function takeOAuthState(state) {
             }
             const frames = ['\u2024', '\u2025', '\u2026'];
             let i = 0;
-            const draw = () => { box.textContent = '読み込み中' + frames[i++ % 3] + (pct.v === null ? '' : pct.v + '%'); };
+            const draw = () => { box.textContent = '読み込み中' + frames[i++ % 3] + (pct.v ? pct.v + '%' : ''); };
             box.style.display = 'block';
             clearInterval(blobDotTimer);
             draw();
@@ -6786,19 +6786,22 @@ function takeOAuthState(state) {
             });
 
             player.addEventListener("waiting", () => videoSpinner.classList.remove("hidden"));
-            // ぐるぐるの下に「読み込み中…○%」(動画全体のうち、端末に読み込めた割合)
-            const loadLabel = document.createElement('div');
-            loadLabel.style.cssText = 'color:#fff;font-size:12px;font-weight:700;margin-top:10px;text-shadow:0 0 4px #000;';
-            videoSpinner.style.flexDirection = 'column';
-            videoSpinner.appendChild(loadLabel);
-            let loadTick = 0;
+            // 動画の読み込み表示は、オレンジ枠の「読み込み中」だけにする(ぐるぐるは出さない)
+            videoSpinner.firstElementChild.style.display = 'none';
+            const streamPct = { v: null };
+            let streamShown = false;
             setInterval(() => {
-                if (videoSpinner.classList.contains('hidden')) return;
+                const box = document.getElementById('blobProgress');
+                if (videoSpinner.classList.contains('hidden')) {
+                    if (streamShown) { streamShown = false; hideBlobProgress(); }
+                    return;
+                }
                 let sec = 0;
                 for (let k = 0; k < player.buffered.length; k++) sec += player.buffered.end(k) - player.buffered.start(k);
                 const d = player.duration;
                 const pct = Number.isFinite(d) && d > 0 ? Math.min(100, Math.floor(sec / d * 100)) : 0;
-                loadLabel.textContent = '読み込み中' + ['\u2024', '\u2025', '\u2026'][loadTick++ % 3] + pct + '%';
+                streamPct.v = pct > 0 ? pct : null; // まだ何も読めていない間は、0%を出さない
+                if (!box || box.style.display === 'none') { streamShown = true; showBlobProgress(streamPct); }
             }, 100);
             player.addEventListener("playing", () => videoSpinner.classList.add("hidden"));
 
