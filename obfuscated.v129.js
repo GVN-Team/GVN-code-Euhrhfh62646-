@@ -1825,7 +1825,7 @@ function takeOAuthState(state) {
                 let ra = Number(res.headers.get('retry-after'));
                 // Discordが指定する秒数は本文に入っている。その分だけ待ってから、もう一度聞く
                 try { ra = (await res.clone().json()).retry_after || ra; } catch (e) {}
-                if (i === 2 || ra > 30) return res;
+                if (i === 2 || ra > 8) return res; // 長く待たされるときは、すぐ知らせる
                 await new Promise(r => setTimeout(r, Math.max(isFinite(ra) ? ra * 1000 + 300 : 0, 1000 * (i + 1))));
             }
             return res;
