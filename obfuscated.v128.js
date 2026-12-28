@@ -1822,8 +1822,11 @@ function takeOAuthState(state) {
                     headers: { Authorization: `Bearer ${token}` }
                 });
                 if (res.status !== 429 && res.status < 500) return res;
-                const ra = Number(res.headers.get('retry-after'));
-                await new Promise(r => setTimeout(r, Math.min(Math.max(isFinite(ra) ? ra * 1000 : 0, 500 * (i + 1)), 3000)));
+                let ra = Number(res.headers.get('retry-after'));
+                // Discordが指定する秒数は本文に入っている。その分だけ待ってから、もう一度聞く
+                try { ra = (await res.clone().json()).retry_after || ra; } catch (e) {}
+                if (i === 2 || ra > 30) return res;
+                await new Promise(r => setTimeout(r, Math.max(isFinite(ra) ? ra * 1000 + 300 : 0, 1000 * (i + 1))));
             }
             return res;
         }
