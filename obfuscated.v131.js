@@ -5701,6 +5701,28 @@ function takeOAuthState(state) {
             } catch (e) { console.warn(e); }
         }
 
+        // 読み込みが終わるまで、動画の上に画像(指定がなければサムネ)を重ねる
+        let loadingCover = null;
+        async function showLoadingCover(v) {
+            if (loadingCover) loadingCover.remove();
+            loadingCover = null;
+            const src = v.loadingImage || v.thumbnail;
+            if (!src || !player.parentElement) return;
+            const img = document.createElement('img');
+            img.alt = '';
+            img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;pointer-events:none;';
+            loadingCover = img;
+            if (getComputedStyle(player.parentElement).position === 'static') player.parentElement.style.position = 'relative';
+            player.after(img);
+            const done = () => img.remove();
+            ['loadedmetadata', 'playing', 'error'].forEach((n) => player.addEventListener(n, done, { once: true }));
+            setTimeout(done, 30000);
+            try {
+                if (gateOn()) await ensureSigned([src]);
+            } catch (e) { console.warn(e); }
+            img.src = mediaUrl(src);
+        }
+
         function loadMedia(id) {
             const v = videos.find(item => item.id === id);
             if (!v) {
@@ -5746,6 +5768,7 @@ function takeOAuthState(state) {
                 currentPlayUrl = v.url;
                 player.poster = mediaUrl(v.thumbnail);
                 showPoster(v);
+                showLoadingCover(v);
                 attachVideoSource(v, appConfig.autoPlay);
                 
                 player.playbackRate = appConfig.playbackRate;
