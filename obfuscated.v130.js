@@ -136,9 +136,9 @@ const APP_LAYOUT_HTML = String.raw`
                     
                                         <div id="playerControls" class="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/95 via-black/50 to-transparent p-3 sm:p-5 transition-opacity duration-300 flex flex-col gap-2.5 sm:gap-3 z-30 opacity-100">
                         <div class="flex items-center gap-2 sm:gap-3">
-                            <span id="currentTime" class="text-xs text-brandMuted font-mono w-10 text-right select-none">00:00</span>
+                            <span id="currentTime" class="text-xs text-brandMuted font-mono min-w-10 whitespace-nowrap text-right select-none">00:00</span>
                             <input type="range" id="seekBar" class="w-full" value="0" max="100" step="any" style="touch-action:none">
-                            <span id="duration" class="text-xs text-brandMuted font-mono w-10 select-none">00:00</span>
+                            <span id="duration" class="text-xs text-brandMuted font-mono min-w-10 whitespace-nowrap select-none">00:00</span>
                         </div>
                         
                         <div class="flex items-center justify-between">
@@ -1835,6 +1835,13 @@ function takeOAuthState(state) {
             const urlParams = new URLSearchParams(window.location.search);
             const code = urlParams.get('code');
             const state = urlParams.get('state');
+            // Discordから戻ったときの code= は1回限りの合言葉。読み取ったらすぐアドレスから消す
+            if (code) {
+                const clean = new URL(window.location.href);
+                clean.searchParams.delete('code');
+                clean.searchParams.delete('state');
+                window.history.replaceState(null, '', clean.toString());
+            }
 
             if (!code) {
                 // Discordで「キャンセル」したときなど
@@ -4476,7 +4483,7 @@ function takeOAuthState(state) {
             return tk ? { token: tk } : null;
         }
 
-        async function signMediaUrls(urls, mode, ttlSec) {
+        async function signMediaUrls(urls, mode, ttlSec, filename) {
             const cred = gateCredentials();
             if (!cred) { const e = new Error('NO_CRED'); e.code = 'NO_CRED'; throw e; }
             const base = String(AUTH_SERVER_URL || '').trim().replace(/\/+$/, '');
@@ -4487,7 +4494,7 @@ function takeOAuthState(state) {
                 res = await fetch(base + '/sign', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(Object.assign({ siteId: window.APP_UNIQUE_ID, urls: urls, mode: mode }, ttlSec ? { ttl: ttlSec } : {}, cred)),
+                    body: JSON.stringify(Object.assign({ siteId: window.APP_UNIQUE_ID, urls: urls, mode: mode }, ttlSec ? { ttl: ttlSec } : {}, filename ? { filename } : {}, cred)),
                     signal: ctrl.signal
                 });
             } catch (e) {
@@ -4530,7 +4537,27 @@ function takeOAuthState(state) {
             json.urls.forEach((u, i) => signedMedia.set(need[i], { url: u, exp: json.signed[i] ? json.expiresAt : Infinity }));
         }
 
+        // 一覧が出たら動画のURLも先に発行しておく(押してから待たない)。1本ずつ頼むので、見られない動画があっても他は準備できる
+        const prefetched = new Set();
+        let prefetching = false;
+        async function prefetchVideoUrls() {
+            if (prefetching || !gateOn()) return;
+            prefetching = true;
+            const list = videos.filter((v) => v.type !== 'image' && !v.images && v.url && !prefetched.has(v.url)).slice(0, 30);
+            let next = 0;
+            const worker = async () => {
+                while (next < list.length) {
+                    const url = list[next++].url;
+                    prefetched.add(url);
+                    try { await ensureSigned([url]); } catch (e) {}
+                }
+            };
+            await Promise.all([worker(), worker(), worker()]);
+            prefetching = false;
+        }
+
         function maybeSignThumbnails() {
+            setTimeout(prefetchVideoUrls, 0);
             // 設定がまだなら先に読む(読み終わると renderPlaylist からもう一度呼ばれる)
             if (!downloadCfg && !downloadCfgSettled) {
                 if (!downloadCfgReady) downloadCfgReady = refreshDownloadCfg(false);
@@ -4562,10 +4589,18 @@ function takeOAuthState(state) {
         }
 
         // 動画のURLは、選ぶたびに新しく作る。有効期限は「動画の長さ+10分」(長さが不明、または full のときは従来の長さ)
+        // mp4の期限付きURL → 同じ動画のm3u8のURL
+        const hlsUrls = new Map();
+        function playSource(url) {
+            const h = hlsUrls.get(url);
+            return h && !boostRouted && player.canPlayType('application/vnd.apple.mpegurl') ? h : url;
+        }
+
         async function resolvePlayUrl(v, full) {
             const dur = parseDurationSec(v.duration);
             const json = await signMediaUrls([v.url], 'play', (!full && dur > 0) ? dur + 600 : 0);
             signedMedia.set(v.url, { url: json.urls[0], exp: json.signed[0] ? json.expiresAt : Infinity });
+            if (json.hls && json.hls[0]) hlsUrls.set(json.urls[0], json.hls[0]);
             return json.urls[0];
         }
 
@@ -4635,6 +4670,19 @@ function takeOAuthState(state) {
         let urlRecovering = false;
         function setupUrlRecovery() {
         player.addEventListener('error', async () => {
+            // m3u8で再生できなかったときは、同じ動画のmp4に切り替える
+            if (playerSrc.src.indexOf('/hls/') >= 0 && currentPlayUrl) {
+                const at = player.currentTime;
+                const playing = !player.paused;
+                hlsUrls.delete(currentPlayUrl);
+                playerSrc.src = startFrame(currentPlayUrl);
+                player.load();
+                player.addEventListener('loadedmetadata', () => {
+                    if (at > 0) { try { player.currentTime = at; } catch (e) {} }
+                    if (playing) player.play().catch(() => {});
+                }, { once: true });
+                return;
+            }
             if (urlRecovering || !gateOn() || activeBlobUrl) return;
             const v = videos.find(x => x.id === activeId);
             if (!v) return;
@@ -4670,7 +4718,7 @@ function takeOAuthState(state) {
                 if (activeId !== v.id) return;
                 currentPlayUrl = url;
                 player.preload = 'auto';
-                playerSrc.src = startFrame(url); // サムネがない動画は、再生前に最初の1コマを出す
+                playerSrc.src = startFrame(playSource(url)); // サムネがない動画は、再生前に最初の1コマを出す
                 player.load();
                 try { performance.clearResourceTimings(); } catch (e) {}
             };
@@ -4959,6 +5007,26 @@ function takeOAuthState(state) {
         function setupLongPressSpeed() {
             const overlay = document.getElementById('touchGestureOverlay');
             const badge = document.getElementById('speedIndicator');
+            const stage = document.getElementById('videoContainer');
+            if (stage && player) {
+                let two = null;
+                const stop = (e) => { e.stopPropagation(); if (e.cancelable) e.preventDefault(); };
+                stage.addEventListener('touchstart', (e) => {
+                    if (e.touches.length !== 2 || (e.target.closest && e.target.closest('#imageViewer'))) return;
+                    two = { at: Date.now(), x: e.touches[0].clientX, y: e.touches[0].clientY, moved: false };
+                }, { capture: true, passive: true });
+                stage.addEventListener('touchmove', (e) => {
+                    if (two && Math.hypot(e.touches[0].clientX - two.x, e.touches[0].clientY - two.y) > 20) two.moved = true;
+                }, { capture: true, passive: true });
+                stage.addEventListener('touchend', (e) => {
+                    if (!two) return;
+                    stop(e);
+                    if (e.touches.length) return;
+                    if (!two.moved && Date.now() - two.at < 400) { if (player.paused) player.play().catch(() => {}); else player.pause(); }
+                    two = null;
+                }, { capture: true, passive: false });
+                stage.addEventListener('touchcancel', () => { two = null; }, true);
+            }
             if (!overlay || !player) return;
             let timer = null;
             let active = false;
@@ -6054,7 +6122,35 @@ function takeOAuthState(state) {
             // 指で引いている間も、隣のページを一緒に動かして見せる
             const track = document.getElementById('imageTrack');
             let axis = null;
+            // ページを引いた分だけ、オレンジの点を隣の点へ動かす
+            let slider = null, fromDot = null;
+            const hideSlider = () => {
+                if (slider) slider.remove();
+                if (fromDot) fromDot.style.background = '';
+                slider = fromDot = null;
+            };
+            const moveSlider = (dx) => {
+                const dots = document.getElementById('imageIndicators').children;
+                const cur = dots[currentImageIndex], next = dots[currentImageIndex + (dx < 0 ? 1 : -1)];
+                if (!cur || !next || next.style.display === 'none') { hideSlider(); return; }
+                const base = viewer.getBoundingClientRect(), a = cur.getBoundingClientRect(), b = next.getBoundingClientRect();
+                const k = Math.min(1, Math.abs(dx) / base.width);
+                if (!slider) {
+                    fromDot = cur;
+                    slider = document.createElement('div');
+                    slider.style.cssText = 'position:absolute;border-radius:99px;pointer-events:none;z-index:40;';
+                    slider.style.background = getComputedStyle(cur).backgroundColor;
+                    cur.style.background = '#fff';
+                    viewer.appendChild(slider);
+                }
+                const mid = (r) => r.left + r.width / 2;
+                const size = a.width + (b.width - a.width) * k;
+                slider.style.width = slider.style.height = size + 'px';
+                slider.style.left = (mid(a) + (mid(b) - mid(a)) * k - base.left - size / 2) + 'px';
+                slider.style.top = (a.top + a.height / 2 - base.top - size / 2) + 'px';
+            };
             const snapBack = () => {
+                hideSlider();
                 if (axis !== 'x') { axis = null; return; }
                 axis = null; imgDragging = false;
                 track.style.transition = '';
@@ -6071,6 +6167,7 @@ function takeOAuthState(state) {
                 const edge = (dx > 0 && currentImageIndex === 0) || (dx < 0 && currentImageIndex === currentImages.length - 1);
                 track.style.transition = 'none';
                 track.style.transform = `translateX(calc(-${currentImageIndex * 100}% + ${edge ? dx / 3 : dx}px))`;
+                moveSlider(dx);
             }, { passive: false });
             viewer.addEventListener('touchcancel', snapBack);
             viewer.addEventListener('touchend', snapBack); // 下のページ送りより先に実行する
@@ -6504,7 +6601,7 @@ function takeOAuthState(state) {
                 // 動画URLの保護がオン: 認証サーバーが本人確認と権限を判定して、5分だけ有効なURLを返す
                 try {
                     const target = (v.type === 'image' || v.images) ? currentImages[currentImageIndex] : v.url;
-                    signedDl = (await signMediaUrls([target], 'download')).urls[0];
+                    signedDl = (await signMediaUrls([target], 'download', 0, (v.type === 'image' || v.images) ? '' : buildDownloadName(v, 'mp4'))).urls[0];
                     permitted = true;
                 } catch (err) {
                     showToast(gateErrorMessage(err), "system");
@@ -6538,6 +6635,22 @@ function takeOAuthState(state) {
                 const btn = document.getElementById("downloadBtn");
                 const txt = document.getElementById("downloadBtnText");
                 btn.disabled = true; txt.textContent = "準備中...";
+                // HLS(m3u8)の動画は、同じ場所にある video.mp4 を保存する
+                if (/\/index\.m3u8(\?|$)/i.test(v.url)) {
+                    const a = document.createElement('a'); a.href = v.url.replace(/index\.m3u8.*$/i, 'video.mp4'); a.rel = 'noopener';
+                    document.body.appendChild(a); a.click(); a.remove();
+                    btn.disabled = false; txt.textContent = 'ダウンロード';
+                    showToast('ブラウザのダウンロードに渡しました', 'download');
+                    return;
+                }
+                // 添付ファイル指定のURLは、そのまま開くだけでブラウザが保存する(サイトのメモリを使わないので再読み込みしない)
+                if (signedDl && signedDl.includes('response-content-disposition')) {
+                    const a = document.createElement('a'); a.href = signedDl; a.rel = 'noopener';
+                    document.body.appendChild(a); a.click(); a.remove();
+                    btn.disabled = false; txt.textContent = 'ダウンロード';
+                    showToast('ブラウザのダウンロードに渡しました', 'download');
+                    return;
+                }
                 try {
                     const res = await fetch(signedDl || v.url);
                     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -6875,6 +6988,15 @@ function takeOAuthState(state) {
                 durationText.textContent = '--:--';
                 updateSeekBarUI(0);
             });
+            let showRemaining = false;
+            const drawTotal = () => {
+                if (!Number.isFinite(player.duration)) return;
+                durationText.textContent = showRemaining ? '-' + formatTime(Math.max(0, player.duration - player.currentTime)) : formatTime(player.duration);
+            };
+            durationText.style.cursor = 'pointer';
+            durationText.style.padding = '8px 4px';
+            durationText.addEventListener('click', (e) => { e.stopPropagation(); showRemaining = !showRemaining; drawTotal(); });
+            player.addEventListener('timeupdate', drawTotal);
             player.addEventListener("durationchange", () => {
                 if (Number.isFinite(player.duration)) durationText.textContent = formatTime(player.duration);
             });
@@ -7167,6 +7289,7 @@ function takeOAuthState(state) {
             [overlay, document.getElementById('imageViewer')].forEach((target) => {
             if (!target) return;
             target.addEventListener('touchstart', (e) => {
+                if (dragging) release(false); // 途中のまま残った縮みを戻す
                 single = e.touches.length === 1 && !(target.id === 'imageViewer' && imgZoom.scale > 1);
                 mode = '';
                 prog = 0;
@@ -7178,6 +7301,7 @@ function takeOAuthState(state) {
             }, { passive: true });
 
             target.addEventListener('touchmove', (e) => {
+                if (mode === 'drag' && e.touches.length !== 1) { mode = ''; release(false); return; }
                 if (!single || controlsLocked || !inFs() || e.touches.length !== 1) return;
                 const dx = e.touches[0].clientX - sx;
                 const dy = e.touches[0].clientY - sy;
@@ -7354,9 +7478,11 @@ function takeOAuthState(state) {
 
         function formatTime(seconds) {
             if (isNaN(seconds)) return "00:00";
-            const m = Math.floor(seconds / 60);
+            const h = Math.floor(seconds / 3600);
+            const m = Math.floor((seconds % 3600) / 60);
             const s = Math.floor(seconds % 60);
-            return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+            const mmss = `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+            return h > 0 ? `${h}:${mmss}` : mmss;
         }
 
         function updateSeekBarUI(percent) {
