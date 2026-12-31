@@ -5714,9 +5714,17 @@ function takeOAuthState(state) {
             loadingCover = img;
             if (getComputedStyle(player.parentElement).position === 'static') player.parentElement.style.position = 'relative';
             player.after(img);
-            const done = () => img.remove();
+            // 画像が出てから最低1.5秒は見せて、動画の準備ができたら消す
+            let ready = false;
+            let shownAt = 0;
+            const done = () => {
+                ready = true;
+                if (shownAt) setTimeout(() => img.remove(), Math.max(0, 1500 - (Date.now() - shownAt)));
+            };
+            img.onload = () => { shownAt = Date.now(); if (ready) done(); };
+            img.onerror = () => img.remove();
             ['loadedmetadata', 'playing', 'error'].forEach((n) => player.addEventListener(n, done, { once: true }));
-            setTimeout(done, 30000);
+            setTimeout(() => img.remove(), 30000);
             try {
                 if (gateOn()) await ensureSigned([src]);
             } catch (e) { console.warn(e); }
